@@ -1,5 +1,6 @@
 #include "common.h"
 #include "effects.h"
+#include "port/mod/DynamicRegistry.h"
 #include <string.h>
 
 char* N(RightSunMaps)[] = {
@@ -20,8 +21,10 @@ API_CALLABLE(N(SpawnSunEffect)) {
     s32 direction = FX_SUN_FROM_LEFT;
     u32 i;
 
+    MapConfig* curMap = ModRegistry_ResolveMapConfig(gGameStatusPtr->areaID, gGameStatusPtr->mapID);
+    const char* curMapId = (curMap != nullptr) ? curMap->id : gAreas[gGameStatusPtr->areaID].maps[gGameStatusPtr->mapID].id;
     for (i = 0; i < ARRAY_COUNT(N(RightSunMaps)); i++) {
-        if (strcmp(gAreas[gGameStatusPtr->areaID].maps[gGameStatusPtr->mapID].id, N(RightSunMaps)[i]) == 0) {
+        if (strcmp(curMapId, N(RightSunMaps)[i]) == 0) {
             direction = FX_SUN_FROM_RIGHT;
             break;
         }

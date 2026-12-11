@@ -1,4 +1,5 @@
 #include "common.h"
+#include "port/mod/DynamicRegistry.h"
 #include "npc.h"
 #include "audio/audio.h"
 
@@ -52,7 +53,10 @@ s32 bgm_get_map_default_variation(s32 songID) {
 
     for (i = 0; i < ARRAY_COUNT(SongsUsingVariationFlag); i++) {
         if (SongsUsingVariationFlag[i] == songID) {
-            MapConfig* map = &gAreas[gGameStatusPtr->areaID].maps[gGameStatusPtr->mapID];
+            MapConfig* map = ModRegistry_ResolveMapConfig(gGameStatusPtr->areaID, gGameStatusPtr->mapID);
+            if (map == nullptr) {
+                map = &gAreas[gGameStatusPtr->areaID].maps[gGameStatusPtr->mapID];
+            }
 
             return map->songVariation & 1;
         }

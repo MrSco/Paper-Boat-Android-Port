@@ -314,7 +314,14 @@ API_CALLABLE(OverrideBattleDmaDest) {
 
 API_CALLABLE(LoadBattleDmaData) {
     s32 dmaIndex = evt_get_variable(script, *script->ptrReadPos);
-    BattleArea* battleArea = &gBattleAreas[UNPACK_BTL_AREA(gCurrentBattleID)];
+    s32 areaIdx = UNPACK_BTL_AREA(gCurrentBattleID);
+    if (areaIdx < 0 || areaIdx >= (s32)ARRAY_COUNT(gBattleAreas)) {
+        return ApiStatus_DONE2;
+    }
+    BattleArea* battleArea = &gBattleAreas[areaIdx];
+    if (battleArea->dmaTable == nullptr) {
+        return ApiStatus_DONE2;
+    }
     DmaTable* dmaEntry = &battleArea->dmaTable[dmaIndex];
 
     if (dmaEntry == nullptr) {

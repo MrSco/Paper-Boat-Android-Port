@@ -12,6 +12,7 @@ from typing import List, Optional
 from .assets import extract_changed_mapfs_blobs
 from .audit import audit_pmsr_records, format_audit_summary
 from .mips_hooks import extract_mips_hooks, summarize_hooks_by_cluster
+from .o2r_resources import extract_changed_message_blobs
 from .pack import build_manifest, write_mod_o2r
 from .pmsr import apply_pmsr_patches, load_vanilla_us_rom, parse_pmsr_mod
 from .tables import diff_item_table, diff_move_table
@@ -45,8 +46,13 @@ def cmd_convert(args: argparse.Namespace) -> int:
     report = audit_pmsr_records(records)
     patched_rom = apply_pmsr_patches(vanilla_rom, records)
 
-    items_payload, item_count = diff_item_table(vanilla_rom, patched_rom)
-    moves_payload, move_count = diff_move_table(vanilla_rom, patched_rom)
+    extract_msgs = not args.no_messages
+    items_payload, item_count = diff_item_table(
+        vanilla_rom, patched_rom, skip_custom_msg_section=not extract_msgs
+    )
+    moves_payload, move_count = diff_move_table(
+        vanilla_rom, patched_rom, skip_custom_msg_section=not extract_msgs
+    )
 
     actor_blueprints = None
     if args.actor_blueprints:
@@ -58,6 +64,12 @@ def cmd_convert(args: argparse.Namespace) -> int:
         lua_path = Path(args.lua_script)
         script_entry = "scripts/main.lua"
         extra_files[script_entry] = lua_path.read_bytes()
+
+    msg_added = 0
+    msg_modified = 0
+    if extract_msgs:
+        msg_blobs, msg_added, msg_modified = extract_changed_message_blobs(vanilla_rom, patched_rom)
+        extra_files.update(msg_blobs)
 
     mapfs_count = 0
     if args.extract_mapfs:
@@ -94,6 +106,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
     print(f"  Campaign ID:      {manifest['id']} (saves/{manifest['saveNamespace']}/)")
     print(f"  Item overrides:   {item_count}")
     print(f"  Move overrides:   {move_count}")
+    print(f"  Messages (.o2r):  {msg_added} added, {msg_modified} modified")
+    if mapfs_count:
+        print(f"  Raw MapFS blobs:  {mapfs_count}")
     print(f"  Actor blueprints: {'included' if actor_blueprints else 'none'}")
     print(
         f"  MIPS hooks:       {report['mipsHooks']['allCodeUniqueTargets']} unique targets (Phase 3 Lua)"
@@ -135,9 +150,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional path to a clean-room Lua 5.4 logic script to bundle as scripts/main.lua.",
     )
     p_conv.add_argument(
+        "--no-messages",
+        action="store_true",
+        help="Skip extracting modified and custom (0x2F) message blobs into the .o2r.",
+    )
+    p_conv.add_argument(
         "--extract-mapfs",
         action="store_true",
-        help="Extract added and modified MapFS asset blobs into mapfs/*.bin.",
+        help="Extract added and modified raw MapFS asset blobs into mapfs/*.bin.",
     )
     p_conv.add_argument(
         "--skip-sha1",

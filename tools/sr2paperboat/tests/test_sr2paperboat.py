@@ -25,6 +25,12 @@ from sr2paperboat.evt_lifter import (
     lift_evt_script,
 )
 from sr2paperboat.mips_hooks import extract_mips_hooks, summarize_hooks_by_cluster
+from sr2paperboat.o2r_resources import (
+    OTR_HEADER_SIZE,
+    OTR_RESOURCE_TYPE_BLOB,
+    extract_changed_message_blobs,
+    pack_o2r_blob,
+)
 from sr2paperboat.pack import build_manifest, sanitize_namespace, write_mod_o2r
 from sr2paperboat.pmsr import (
     PatchRecord,
@@ -242,6 +248,40 @@ class TestSr2Paperboat(unittest.TestCase):
         for attr in dir(evt_lifter):
             if attr.startswith("EVT_OP_"):
                 self.assertEqual(getattr(evt_lifter, attr), by_name[attr], f"Mismatch for {attr}")
+
+    def test_o2r_blob_and_message_extraction(self) -> None:
+        blob = pack_o2r_blob(b"HELLO\xfd")
+        self.assertEqual(len(blob), OTR_HEADER_SIZE + 4 + 6)
+        endian, is_custom, _res, res_type, ver = struct.unpack_from("<BBHII", blob, 0)
+        self.assertEqual(endian, 0)
+        self.assertEqual(is_custom, 1)
+        self.assertEqual(res_type, OTR_RESOURCE_TYPE_BLOB)
+        self.assertEqual(ver, 0)
+        size = struct.unpack_from("<I", blob, OTR_HEADER_SIZE)[0]
+        self.assertEqual(size, 6)
+        self.assertEqual(blob[OTR_HEADER_SIZE + 4 :], b"HELLO\xfd")
+
+        # Synthetic message block with 1 section in vanilla, 2 sections (0x00 modified + 0x01 added) in patched
+        base = 0x100
+        v = bytearray(0x300)
+        struct.pack_into(">II", v, base, 0x10, 0)  # section 0 at +0x10
+        struct.pack_into(">II", v, base + 0x10, 0x40, 0)  # msg (0,0) at +0x40
+        v[base + 0x40 : base + 0x44] = b"OLD\xfd"
+
+        p = bytearray(0x300)
+        struct.pack_into(">III", p, base, 0x10, 0x18, 0)  # section 0 at +0x10, section 1 at +0x18
+        struct.pack_into(">II", p, base + 0x10, 0x40, 0)  # msg (0,0) at +0x40
+        struct.pack_into(">II", p, base + 0x18, 0x50, 0)  # msg (1,0) at +0x50
+        p[base + 0x40 : base + 0x44] = b"NEW\xfd"
+        p[base + 0x50 : base + 0x54] = b"ADD\xfd"
+
+        blobs, added, modified = extract_changed_message_blobs(bytes(v), p, base=base)
+        self.assertEqual(added, 1)
+        self.assertEqual(modified, 1)
+        self.assertIn("messages/mod_00_0000", blobs)
+        self.assertIn("messages/mod_01_0000", blobs)
+        self.assertTrue(blobs["messages/mod_00_0000"].endswith(b"NEW\xfd"))
+        self.assertTrue(blobs["messages/mod_01_0000"].endswith(b"ADD\xfd"))
 
 
 if __name__ == "__main__":

@@ -1373,9 +1373,20 @@ void initialize_printer(MessagePrintState* printer, s32 arg1, s32 arg2) {
     printer->sizeScale = 1.0f;
 }
 
+extern void* GameEngine_GetDataExact(const char* path);
+
 static u8* load_msg_asset(u32 msgID) {
     u32 section = msgID >> 16;
     u32 index = msgID & 0xFFFF;
+    char modPath[48];
+    snprintf(modPath, sizeof(modPath), "__OTR__messages/mod_%02X_%04X", section, index);
+    u8* modData = (u8*)GameEngine_GetDataExact(modPath);
+    if (modData != NULL) {
+        return modData;
+    }
+    if (section >= ARRAY_COUNT(gMsgSectionPaths) || gMsgSectionPaths[section] == NULL) {
+        return (u8*)LOAD_ASSET(gMsgSectionPaths[0][0]);
+    }
     return (u8*)LOAD_ASSET(gMsgSectionPaths[section][index]);
 }
 

@@ -173,7 +173,11 @@ Actor* get_actor(s32 actorID) {
 }
 
 API_CALLABLE(LoadBattleSection) {
-    BattleArea* battleArea = &gBattleAreas[evt_get_variable(script, *script->ptrReadPos)];
+    s32 areaIdx = evt_get_variable(script, *script->ptrReadPos);
+    if (areaIdx < 0 || areaIdx >= (s32)ARRAY_COUNT(gBattleAreas)) {
+        return ApiStatus_DONE1;
+    }
+    BattleArea* battleArea = &gBattleAreas[areaIdx];
 
     dma_copy(battleArea->dmaStart, battleArea->dmaEnd, battleArea->dmaDest);
     return ApiStatus_DONE1;

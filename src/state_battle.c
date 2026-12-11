@@ -1,4 +1,5 @@
 #include "common.h"
+#include "port/mod/DynamicRegistry.h"
 #include "nu/nusys.h"
 #include "hud_element.h"
 #include "ld_addrs.h"
@@ -144,7 +145,10 @@ void state_step_end_battle(void) {
             nuContRmbForceStopEnd();
             sfx_stop_env_sounds();
             mapSettings = get_current_map_settings();
-            mapConfig = &gAreas[gGameStatusPtr->areaID].maps[gGameStatusPtr->mapID];
+            mapConfig = ModRegistry_ResolveMapConfig(gGameStatusPtr->areaID, gGameStatusPtr->mapID);
+            if (mapConfig == nullptr) {
+                mapConfig = &gAreas[gGameStatusPtr->areaID].maps[gGameStatusPtr->mapID];
+            }
             btl_restore_world_cameras();
             gGameStatusPtr->context = CONTEXT_WORLD;
             func_8005AF84();
