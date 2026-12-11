@@ -85,3 +85,21 @@ def diff_mapfs_entries(
             modified.append(name)
 
     return sorted(added), sorted(modified)
+
+
+def extract_changed_mapfs_blobs(
+    vanilla_rom: bytes,
+    patched_rom: bytes | bytearray,
+    table_rom_start: int = US_MAPFS_ROM_START,
+    decompress: bool = True,
+) -> Dict[str, bytes]:
+    """Return { 'mapfs/<name>.bin': bytes } for every added or modified MapFS asset."""
+    p_table = parse_mapfs_table(patched_rom, table_rom_start)
+    added, modified = diff_mapfs_entries(vanilla_rom, patched_rom, table_rom_start)
+    blobs: Dict[str, bytes] = {}
+    for name in added + modified:
+        entry = p_table[name]
+        blobs[f"mapfs/{name}.bin"] = read_mapfs_entry_bytes(
+            patched_rom, entry, decompress=decompress
+        )
+    return blobs

@@ -9,7 +9,12 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from sr2paperboat.assets import MAPFS_ENTRY_FMT, MAPFS_HEADER_SIZE, diff_mapfs_entries
+from sr2paperboat.assets import (
+    MAPFS_ENTRY_FMT,
+    MAPFS_HEADER_SIZE,
+    diff_mapfs_entries,
+    extract_changed_mapfs_blobs,
+)
 from sr2paperboat.audit import audit_pmsr_records
 from sr2paperboat.evt_lifter import (
     EVT_OP_CALL,
@@ -19,6 +24,7 @@ from sr2paperboat.evt_lifter import (
     build_evt_bundle,
     lift_evt_script,
 )
+from sr2paperboat.mips_hooks import extract_mips_hooks, summarize_hooks_by_cluster
 from sr2paperboat.pack import build_manifest, sanitize_namespace, write_mod_o2r
 from sr2paperboat.pmsr import (
     PatchRecord,
@@ -184,6 +190,37 @@ class TestSr2Paperboat(unittest.TestCase):
         added, modified = diff_mapfs_entries(bytes(vanilla), patched, table_rom_start=table_start)
         self.assertEqual(added, ["pit_01_shape"])
         self.assertEqual(modified, ["kmr_00_shape"])
+
+        blobs = extract_changed_mapfs_blobs(bytes(vanilla), patched, table_rom_start=table_start)
+        self.assertEqual(blobs, {"mapfs/pit_01_shape.bin": b"CCCC", "mapfs/kmr_00_shape.bin": b"BBBB"})
+
+    def test_mips_hooks_cluster_and_lua_manifest(self) -> None:
+        j_boot = struct.pack(">I", (2 << 26) | ((0x80408000 & 0x0FFFFFFF) >> 2))
+        jal_world = struct.pack(">I", (3 << 26) | ((0x8040BEF0 & 0x0FFFFFFF) >> 2))
+        records = [
+            PatchRecord(0x006554, j_boot),
+            PatchRecord(0x716D50, jal_world),
+        ]
+        hooks = extract_mips_hooks(records)
+        self.assertEqual(len(hooks), 2)
+        self.assertEqual(hooks[0].cluster, "boot_dma_boilerplate")
+        self.assertEqual(hooks[0].vram_hint, 0x8002B154)
+        self.assertEqual(hooks[1].cluster, "world_areas")
+        self.assertEqual(hooks[1].mnemonic, "JAL")
+        self.assertEqual(
+            summarize_hooks_by_cluster(hooks),
+            {"boot_dma_boilerplate": 1, "world_areas": 1},
+        )
+
+        manifest = build_manifest(
+            mod_id="pmmq_1_5_1_1",
+            name="Paper Mario: Master Quest",
+            version="1.5.1.1",
+            has_items=True,
+            script_entry="scripts/main.lua",
+        )
+        self.assertEqual(manifest["requires"]["features"], ["tables", "lua"])
+        self.assertEqual(manifest["scripts"]["entry"], "scripts/main.lua")
 
 
 if __name__ == "__main__":

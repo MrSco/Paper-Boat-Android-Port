@@ -9,7 +9,9 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from .assets import extract_changed_mapfs_blobs
 from .audit import audit_pmsr_records, format_audit_summary
+from .mips_hooks import extract_mips_hooks, summarize_hooks_by_cluster
 from .pack import build_manifest, write_mod_o2r
 from .pmsr import apply_pmsr_patches, load_vanilla_us_rom, parse_pmsr_mod
 from .tables import diff_item_table, diff_move_table
@@ -19,7 +21,15 @@ def cmd_audit(args: argparse.Namespace) -> int:
     mod_bytes = Path(args.mod).read_bytes()
     records = parse_pmsr_mod(mod_bytes)
     report = audit_pmsr_records(records)
+    hooks = extract_mips_hooks(records)
+    report["hookClusters"] = summarize_hooks_by_cluster(hooks)
+    if args.hooks:
+        report["hookSites"] = [h.to_dict() for h in hooks]
     print(format_audit_summary(report))
+    if args.hooks:
+        print("\nHook clusters:")
+        for cluster, count in report["hookClusters"].items():
+            print(f"  {count:3d} hooks | {cluster}")
     if args.json:
         Path(args.json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"\nWrote JSON audit to {args.json}")
@@ -48,6 +58,12 @@ def cmd_convert(args: argparse.Namespace) -> int:
         lua_path = Path(args.lua_script)
         script_entry = "scripts/main.lua"
         extra_files[script_entry] = lua_path.read_bytes()
+
+    mapfs_count = 0
+    if args.extract_mapfs:
+        mapfs_blobs = extract_changed_mapfs_blobs(vanilla_rom, patched_rom)
+        mapfs_count = len(mapfs_blobs)
+        extra_files.update(mapfs_blobs)
 
     manifest = build_manifest(
         mod_id=args.id,
@@ -94,6 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_audit = sub.add_parser("audit", help="Inspect a Star Rod .mod file without a ROM.")
     p_audit.add_argument("--mod", required=True, help="Path to Star Rod .mod file.")
+    p_audit.add_argument("--hooks", action="store_true", help="Include per-site MIPS hook breakdown.")
     p_audit.add_argument("--json", help="Optional path to write structured JSON report.")
     p_audit.set_defaults(func=cmd_audit)
 
@@ -116,6 +133,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--lua-script",
         default=None,
         help="Optional path to a clean-room Lua 5.4 logic script to bundle as scripts/main.lua.",
+    )
+    p_conv.add_argument(
+        "--extract-mapfs",
+        action="store_true",
+        help="Extract added and modified MapFS asset blobs into mapfs/*.bin.",
     )
     p_conv.add_argument(
         "--skip-sha1",
