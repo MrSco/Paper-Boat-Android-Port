@@ -9,6 +9,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from sr2paperboat.assets import MAPFS_ENTRY_FMT, MAPFS_HEADER_SIZE, diff_mapfs_entries
 from sr2paperboat.audit import audit_pmsr_records
 from sr2paperboat.evt_lifter import (
     EVT_OP_CALL,
@@ -161,6 +162,28 @@ class TestSr2Paperboat(unittest.TestCase):
         bundle = build_evt_bundle([lifted], buffers={"buf_80242000": [1, 2, 3]})
         self.assertEqual(bundle["format"], "paperboat-evt-bundle")
         self.assertIn("main_script", bundle["scripts"])
+
+    def test_mapfs_diff_added_and_modified(self) -> None:
+        table_start = 0x100
+        first_entry = table_start + MAPFS_HEADER_SIZE
+        vanilla = bytearray(0x400)
+        patched = bytearray(0x400)
+
+        # Vanilla: 1 entry ("kmr_00_shape") + end_data
+        struct.pack_into(MAPFS_ENTRY_FMT, vanilla, first_entry, b"kmr_00_shape".ljust(16, b"\x00"), 0x100, 4, 4)
+        struct.pack_into(MAPFS_ENTRY_FMT, vanilla, first_entry + 0x1C, b"end_data".ljust(16, b"\x00"), 0, 0, 0)
+        vanilla[first_entry + 0x100 : first_entry + 0x104] = b"AAAA"
+
+        # Patched: "kmr_00_shape" modified + "pit_01_shape" added + end_data
+        struct.pack_into(MAPFS_ENTRY_FMT, patched, first_entry, b"kmr_00_shape".ljust(16, b"\x00"), 0x100, 4, 4)
+        struct.pack_into(MAPFS_ENTRY_FMT, patched, first_entry + 0x1C, b"pit_01_shape".ljust(16, b"\x00"), 0x104, 4, 4)
+        struct.pack_into(MAPFS_ENTRY_FMT, patched, first_entry + 0x38, b"end_data".ljust(16, b"\x00"), 0, 0, 0)
+        patched[first_entry + 0x100 : first_entry + 0x104] = b"BBBB"
+        patched[first_entry + 0x104 : first_entry + 0x108] = b"CCCC"
+
+        added, modified = diff_mapfs_entries(bytes(vanilla), patched, table_rom_start=table_start)
+        self.assertEqual(added, ["pit_01_shape"])
+        self.assertEqual(modified, ["kmr_00_shape"])
 
 
 if __name__ == "__main__":

@@ -13,6 +13,8 @@ using nlohmann::json;
 
 namespace RuntimeEvt {
 
+#include "RuntimeEvtSymbols.inc"
+
 struct LoadedScript {
     std::string name;
     std::vector<Bytecode> bytecode;
@@ -36,7 +38,7 @@ static std::unordered_map<std::string, std::unique_ptr<LoadedScript>> sScripts;
 static std::unordered_map<std::string, std::unique_ptr<LoadedBuffer>> sBuffers;
 
 // Fallback stub invoked if an unresolved API_CALLABLE is called at runtime.
-static ApiStatus UnresolvedModApiStub(Evt* script, s32 isInitialCall) {
+static ApiStatus UnresolvedModApiStub(Evt* script, bool isInitialCall) {
     (void) script;
     (void) isInitialCall;
     return ApiStatus_DONE2;
@@ -65,7 +67,8 @@ void Init() {
 
     // Core fallback symbol always available to converted scripts.
     RegisterApiSymbol("__unresolved__", UnresolvedModApiStub);
-    SPDLOG_INFO("RuntimeEvt: initialized ({} base symbols)", sApiSymbols.size());
+    RegisterCoreApiSymbols();
+    SPDLOG_INFO("RuntimeEvt: initialized ({} registered API_CALLABLE symbols)", sApiSymbols.size());
 }
 
 void ClearLoadedBundles() {

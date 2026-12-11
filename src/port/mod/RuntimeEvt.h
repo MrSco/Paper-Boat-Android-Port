@@ -8,7 +8,7 @@
 
 namespace RuntimeEvt {
 
-typedef ApiStatus (*ApiFuncPtr)(struct Evt* script, s32 isInitialCall);
+typedef ApiStatus (*ApiFuncPtr)(struct Evt* script, bool isInitialCall);
 
 // Registers built-in core Paper Mario API_CALLABLE symbols.
 void Init();

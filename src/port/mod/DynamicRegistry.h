@@ -28,9 +28,11 @@ namespace DynamicRegistry {
 
 void Clear();
 bool LoadMapsJson(const std::string& jsonText, std::string* error);
+bool LoadBattlesJson(const std::string& jsonText, std::string* error);
 void LoadFromActiveCampaign();
 
 size_t CountRegisteredMaps();
+size_t CountRegisteredBattles();
 
 } // namespace DynamicRegistry
 #endif
