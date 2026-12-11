@@ -78,16 +78,21 @@ class TestSr2Paperboat(unittest.TestCase):
 
     def test_table_diffs_and_o2r_packing(self) -> None:
         vanilla = bytearray(0x070000)
+        # Seed canonical US 1.0 signature bytes for item[0..2] and move[0]
+        struct.pack_into(ITEM_STRUCT_FMT, vanilla, 0x062CE0 + 0 * ITEM_STRUCT_SIZE, 0, 320, 0, 0, 0, b"\x00\x00", 0, 0, 0, 0, 0, 0, b"\x00\x00\x00")
+        struct.pack_into(ITEM_STRUCT_FMT, vanilla, 0x062CE0 + 1 * ITEM_STRUCT_SIZE, 0, 56, 0, 0, 0, b"\x00\x00", 0, 0, 0, 0, 0, 0, b"\x00\x00\x00")
+        struct.pack_into(ITEM_STRUCT_FMT, vanilla, 0x062CE0 + 2 * ITEM_STRUCT_SIZE, 0, 57, 0, 0, 0, b"\x00\x00", 0, 0, 0, 0, 0, 0, b"\x00\x00\x00")
+        struct.pack_into(MOVE_STRUCT_FMT, vanilla, 0x06A460 + 0 * MOVE_STRUCT_SIZE, 0, 0, 0, 0, 0, 0, 0, 0xFF)
         patched = bytearray(vanilla)
 
-        # Modify item 5 (sellValue = 25, potencyA = 10)
-        item_off = 0x062A20 + 5 * ITEM_STRUCT_SIZE
+        # Modify item 5 (sellValue = 25, potencyA = 10, hudElemID = 5 (must be ignored!), nameMsg = 0x002F0001 (must be skipped!))
+        item_off = 0x062CE0 + 5 * ITEM_STRUCT_SIZE
         struct.pack_into(
             ITEM_STRUCT_FMT,
             patched,
             item_off,
-            0x00100001,
-            3,
+            0x002F0001,
+            5,
             10,
             0,
             25,
@@ -102,7 +107,7 @@ class TestSr2Paperboat(unittest.TestCase):
         )
 
         # Modify move 12 (costFP = 4, costBP = 3)
-        move_off = 0x0657C0 + 12 * MOVE_STRUCT_SIZE
+        move_off = 0x06A460 + 12 * MOVE_STRUCT_SIZE
         struct.pack_into(MOVE_STRUCT_FMT, patched, move_off, 0, 0, 0, 0, 1, 4, 3, 0)
 
         items_json, item_cnt = diff_item_table(bytes(vanilla), patched)
@@ -110,6 +115,8 @@ class TestSr2Paperboat(unittest.TestCase):
         self.assertEqual(item_cnt, 1)
         self.assertEqual(items_json["items"]["5"]["sellValue"], 25)
         self.assertEqual(items_json["items"]["5"]["potencyA"], 10)
+        self.assertNotIn("hudElemID", items_json["items"]["5"])
+        self.assertNotIn("nameMsg", items_json["items"]["5"])
         self.assertEqual(move_cnt, 1)
         self.assertEqual(moves_json["moves"]["12"]["costFP"], 4)
         self.assertEqual(moves_json["moves"]["12"]["costBP"], 3)
@@ -221,6 +228,20 @@ class TestSr2Paperboat(unittest.TestCase):
         )
         self.assertEqual(manifest["requires"]["features"], ["tables", "lua"])
         self.assertEqual(manifest["scripts"]["entry"], "scripts/main.lua")
+
+    def test_evt_opcodes_match_c_header(self) -> None:
+        import re
+        from sr2paperboat import evt_lifter
+
+        evt_h = Path(__file__).resolve().parents[3] / "include" / "evt.h"
+        text = evt_h.read_text(encoding="utf-8")
+        enum_body = text.split("enum {", 1)[1].split("};", 1)[0]
+        enum_body = re.sub(r"//.*", "", enum_body)
+        names = re.findall(r"\b(EVT_OP_[A-Z0-9_]+)\b", enum_body)
+        by_name = {name: idx for idx, name in enumerate(names)}
+        for attr in dir(evt_lifter):
+            if attr.startswith("EVT_OP_"):
+                self.assertEqual(getattr(evt_lifter, attr), by_name[attr], f"Mismatch for {attr}")
 
 
 if __name__ == "__main__":

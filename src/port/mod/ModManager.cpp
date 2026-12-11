@@ -37,7 +37,8 @@ static const std::unordered_set<std::string> sSupportedFeatures = {
 
 static std::vector<ModManifest> sCampaigns;
 static std::unordered_set<std::string> sCampaignFileNames;
-static int sActiveCampaignIndex = -1;
+static bool sHasActiveCampaign = false;
+static ModManifest sActiveCampaign;
 static std::shared_ptr<Ship::Archive> sActiveArchive;
 
 std::string SanitizeNamespace(const std::string& raw) {
@@ -98,120 +99,126 @@ static bool ReadManifestTextFromPath(const fs::path& path, std::string* outText)
 }
 
 static bool ParseManifest(const std::string& text, const fs::path& path, ModManifest* out) {
-    json j;
     try {
-        j = json::parse(text);
-    } catch (const std::exception& ex) {
-        SPDLOG_WARN("ModManager: failed to parse mod.json in {}: {}", path.generic_string(), ex.what());
-        return false;
-    }
+        json j = json::parse(text);
+        if (!j.is_object() || j.value("format", "") != "paperboat-mod") {
+            return false;
+        }
 
-    if (!j.is_object() || j.value("format", "") != "paperboat-mod") {
-        return false;
-    }
+        const int schemaVersion = j.value("schemaVersion", 0);
+        if (schemaVersion != 1) {
+            SPDLOG_WARN("ModManager: unsupported mod.json schemaVersion {} in {}", schemaVersion,
+                        path.generic_string());
+            return false;
+        }
 
-    const int schemaVersion = j.value("schemaVersion", 0);
-    if (schemaVersion != 1) {
-        SPDLOG_WARN("ModManager: unsupported mod.json schemaVersion {} in {}", schemaVersion, path.generic_string());
-        return false;
-    }
+        ModManifest m;
+        m.id = j.value("id", "");
+        m.name = j.value("name", m.id);
+        m.version = j.value("version", "0.0.0");
+        m.author = j.value("author", "");
+        m.baseRom = j.value("baseRom", "us");
+        m.archivePath = path;
+        m.fileName = path.filename().generic_string();
 
-    ModManifest m;
-    m.id = j.value("id", "");
-    m.name = j.value("name", m.id);
-    m.version = j.value("version", "0.0.0");
-    m.author = j.value("author", "");
-    m.baseRom = j.value("baseRom", "us");
-    m.archivePath = path;
-    m.fileName = path.filename().generic_string();
+        if (m.id.empty()) {
+            SPDLOG_WARN("ModManager: mod.json in {} is missing required 'id'", path.generic_string());
+            return false;
+        }
 
-    if (m.id.empty()) {
-        SPDLOG_WARN("ModManager: mod.json in {} is missing required 'id'", path.generic_string());
-        return false;
-    }
+        const std::string typeStr = j.value("type", "addon");
+        m.type = (typeStr == "campaign") ? ModType::Campaign : ModType::Addon;
 
-    const std::string typeStr = j.value("type", "addon");
-    m.type = (typeStr == "campaign") ? ModType::Campaign : ModType::Addon;
+        const std::string rawNs = j.value("saveNamespace", m.id);
+        m.saveNamespace = SanitizeNamespace(rawNs);
+        if (m.saveNamespace.empty()) {
+            m.saveNamespace = SanitizeNamespace(m.id);
+        }
 
-    const std::string rawNs = j.value("saveNamespace", m.id);
-    m.saveNamespace = SanitizeNamespace(rawNs);
-    if (m.saveNamespace.empty()) {
-        m.saveNamespace = SanitizeNamespace(m.id);
-    }
-
-    if (j.contains("requires") && j["requires"].is_object()) {
-        const auto& req = j["requires"];
-        m.minPlatformApi = req.value("minPlatformApi", 1u);
-        if (req.contains("features") && req["features"].is_array()) {
-            for (const auto& f : req["features"]) {
-                if (f.is_string()) {
-                    m.requiredFeatures.push_back(f.get<std::string>());
+        if (j.contains("requires") && j["requires"].is_object()) {
+            const auto& req = j["requires"];
+            m.minPlatformApi = req.value("minPlatformApi", 1u);
+            if (req.contains("features") && req["features"].is_array()) {
+                for (const auto& f : req["features"]) {
+                    if (f.is_string()) {
+                        m.requiredFeatures.push_back(f.get<std::string>());
+                    }
                 }
             }
         }
-    }
 
-    if (j.contains("tables") && j["tables"].is_object()) {
-        const auto& t = j["tables"];
-        if (t.contains("actorBlueprints") && t["actorBlueprints"].is_string()) {
-            m.actorBlueprintsTable = t["actorBlueprints"].get<std::string>();
-        }
-        if (t.contains("items") && t["items"].is_string()) {
-            m.itemsTable = t["items"].get<std::string>();
-        }
-        if (t.contains("moves") && t["moves"].is_string()) {
-            m.movesTable = t["moves"].get<std::string>();
-        }
-    }
-
-    if (j.contains("scripts") && j["scripts"].is_object()) {
-        const auto& s = j["scripts"];
-        if (s.contains("entry") && s["entry"].is_string()) {
-            m.scriptEntry = s["entry"].get<std::string>();
-        }
-    }
-
-    // Compatibility checks
-    if (m.minPlatformApi > kPlatformApiVersion) {
-        m.compatible = false;
-        m.incompatibilityReason =
-            "Requires Mod Platform API v" + std::to_string(m.minPlatformApi) +
-            " (this build supports v" + std::to_string(kPlatformApiVersion) + ")";
-    } else {
-        for (const auto& feat : m.requiredFeatures) {
-            if (sSupportedFeatures.find(feat) == sSupportedFeatures.end()) {
-                m.compatible = false;
-                m.incompatibilityReason = "Requires unsupported mod feature: '" + feat + "'";
-                break;
+        if (j.contains("tables") && j["tables"].is_object()) {
+            const auto& t = j["tables"];
+            if (t.contains("actorBlueprints") && t["actorBlueprints"].is_string()) {
+                m.actorBlueprintsTable = t["actorBlueprints"].get<std::string>();
+            }
+            if (t.contains("items") && t["items"].is_string()) {
+                m.itemsTable = t["items"].get<std::string>();
+            }
+            if (t.contains("moves") && t["moves"].is_string()) {
+                m.movesTable = t["moves"].get<std::string>();
             }
         }
-    }
 
-    *out = std::move(m);
-    return true;
+        if (j.contains("scripts") && j["scripts"].is_object()) {
+            const auto& s = j["scripts"];
+            if (s.contains("entry") && s["entry"].is_string()) {
+                m.scriptEntry = s["entry"].get<std::string>();
+            }
+        }
+
+        if (m.minPlatformApi > kPlatformApiVersion) {
+            m.compatible = false;
+            m.incompatibilityReason = "Requires Mod Platform API v" + std::to_string(m.minPlatformApi) +
+                                      " (this build supports v" + std::to_string(kPlatformApiVersion) + ")";
+        } else {
+            for (const auto& feat : m.requiredFeatures) {
+                if (sSupportedFeatures.find(feat) == sSupportedFeatures.end()) {
+                    m.compatible = false;
+                    m.incompatibilityReason = "Requires unsupported mod feature: '" + feat + "'";
+                    break;
+                }
+            }
+        }
+
+        *out = std::move(m);
+        return true;
+    } catch (const std::exception& ex) {
+        SPDLOG_WARN("ModManager: invalid mod.json in {}: {}", path.generic_string(), ex.what());
+        return false;
+    }
 }
 
 void Rescan() {
-    std::string activeId = (sActiveCampaignIndex >= 0 && sActiveCampaignIndex < static_cast<int>(sCampaigns.size()))
-        ? sCampaigns[sActiveCampaignIndex].id
-        : "";
-
     sCampaigns.clear();
     sCampaignFileNames.clear();
-    sActiveCampaignIndex = -1;
 
     const std::string modsPath = Ship::Context::GetPathRelativeToAppDirectory("mods");
-    if (modsPath.empty() || !fs::is_directory(modsPath)) {
+    std::error_code ec;
+    if (modsPath.empty() || !fs::is_directory(modsPath, ec) || ec) {
+        if (ec) {
+            SPDLOG_WARN("ModManager: cannot access mods directory '{}': {}", modsPath, ec.message());
+        }
         return;
     }
 
-    for (const auto& entry : fs::directory_iterator(modsPath)) {
+    fs::directory_iterator it(modsPath, ec);
+    if (ec) {
+        SPDLOG_WARN("ModManager: cannot list mods directory '{}': {}", modsPath, ec.message());
+        return;
+    }
+
+    for (; it != fs::directory_iterator(); it.increment(ec)) {
+        if (ec) {
+            SPDLOG_WARN("ModManager: error iterating mods directory: {}", ec.message());
+            break;
+        }
         std::string text;
-        if (!ReadManifestTextFromPath(entry.path(), &text)) {
+        if (!ReadManifestTextFromPath(it->path(), &text)) {
             continue;
         }
         ModManifest manifest;
-        if (!ParseManifest(text, entry.path(), &manifest)) {
+        if (!ParseManifest(text, it->path(), &manifest)) {
             continue;
         }
         if (manifest.type == ModType::Campaign) {
@@ -223,15 +230,6 @@ void Rescan() {
     std::sort(sCampaigns.begin(), sCampaigns.end(), [](const ModManifest& a, const ModManifest& b) {
         return a.name < b.name;
     });
-
-    if (!activeId.empty()) {
-        for (size_t i = 0; i < sCampaigns.size(); ++i) {
-            if (sCampaigns[i].id == activeId) {
-                sActiveCampaignIndex = static_cast<int>(i);
-                break;
-            }
-        }
-    }
 }
 
 void Init() {
@@ -244,11 +242,10 @@ void Init() {
         return;
     }
 
-    for (size_t i = 0; i < sCampaigns.size(); ++i) {
-        if (sCampaigns[i].id != wantedId) {
+    for (const auto& campaign : sCampaigns) {
+        if (campaign.id != wantedId) {
             continue;
         }
-        const ModManifest& campaign = sCampaigns[i];
         if (!campaign.compatible) {
             SPDLOG_WARN("ModManager: Campaign '{}' ({}) is incompatible: {}", campaign.name, campaign.id,
                         campaign.incompatibilityReason);
@@ -263,9 +260,12 @@ void Init() {
             return;
         }
 
-        sActiveCampaignIndex = static_cast<int>(i);
-        SPDLOG_INFO("ModManager: Mounted campaign '{}' v{} (id={}, saves={})", campaign.name, campaign.version,
-                    campaign.id, GetSaveDirectory());
+        // Pin mounted campaign for the lifetime of this session so Rescan() cannot
+        // alter the active save namespace or campaign metadata mid-session.
+        sActiveCampaign = campaign;
+        sHasActiveCampaign = true;
+        SPDLOG_INFO("ModManager: Mounted campaign '{}' v{} (id={}, saves={})", sActiveCampaign.name,
+                    sActiveCampaign.version, sActiveCampaign.id, GetSaveDirectory());
         TableOverlays::ApplyFromActiveCampaign();
         LuaRuntime::LoadFromActiveCampaign();
         DynamicRegistry::LoadFromActiveCampaign();
@@ -280,10 +280,7 @@ const std::vector<ModManifest>& GetCampaigns() {
 }
 
 const ModManifest* GetActiveCampaign() {
-    if (sActiveCampaignIndex < 0 || sActiveCampaignIndex >= static_cast<int>(sCampaigns.size())) {
-        return nullptr;
-    }
-    return &sCampaigns[sActiveCampaignIndex];
+    return sHasActiveCampaign ? &sActiveCampaign : nullptr;
 }
 
 std::string GetActiveCampaignId() {

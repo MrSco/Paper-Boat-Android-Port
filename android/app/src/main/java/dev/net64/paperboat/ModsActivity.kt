@@ -184,6 +184,7 @@ class ModsActivity : ComponentActivity() {
                 dirty = true
                 dialog.dismiss()
                 refresh()
+                Toast.makeText(this, "Restart game to apply campaign change.", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
             .show()

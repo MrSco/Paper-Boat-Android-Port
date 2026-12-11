@@ -96,9 +96,10 @@ object ModStore {
     fun list(context: Context): List<Mod> {
         val dir = GameAssets.modsDir(context)
         dir.mkdirs()
+        val campaignFiles = listCampaigns(context).map { it.file.name }.toSet()
 
         return (dir.listFiles() ?: emptyArray())
-            .filter { it.name != "place_mods_here.txt" }
+            .filter { it.name != "place_mods_here.txt" && it.name !in campaignFiles }
             .sortedBy { it.name }
             .map { file ->
                 val enabled = !file.name.endsWith(DISABLED_SUFFIX, ignoreCase = true)

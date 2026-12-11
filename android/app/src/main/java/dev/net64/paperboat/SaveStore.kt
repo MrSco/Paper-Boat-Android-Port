@@ -33,8 +33,21 @@ object SaveStore {
                 ?: file.name
     }
 
-    fun savesDir(context: Context): File =
-        File(GameAssets.gameDir(context), "saves").also { it.mkdirs() }
+    fun savesDir(context: Context): File {
+        val base = File(GameAssets.gameDir(context), "saves")
+        val activeId = EngineSettings.stringValue(context, "gSettings.ActiveCampaign", "")
+        val campaign = if (activeId.isNotEmpty()) {
+            ModStore.listCampaigns(context).firstOrNull { it.id == activeId }
+        } else {
+            null
+        }
+        val dir = if (campaign != null && campaign.saveNamespace.isNotEmpty()) {
+            File(base, campaign.saveNamespace)
+        } else {
+            base
+        }
+        return dir.also { it.mkdirs() }
+    }
 
     fun list(context: Context): List<Save> =
         (savesDir(context).listFiles() ?: emptyArray())

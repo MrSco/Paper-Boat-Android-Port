@@ -27,6 +27,15 @@ extern "C" {
 namespace LuaRuntime {
 
 static constexpr size_t kMaxLuaEvtApis = 64;
+static constexpr int kLuaInstructionLimit = 500000;
+
+static void LuaInstructionLimitHook(lua_State* L, lua_Debug*) {
+    luaL_error(L, "Lua script exceeded instruction limit (%d)", kLuaInstructionLimit);
+}
+
+static void ArmInstructionLimit(lua_State* L) {
+    lua_sethook(L, LuaInstructionLimitHook, LUA_MASKCOUNT, kLuaInstructionLimit);
+}
 
 struct EvtApiSlot {
     std::string name;
@@ -80,6 +89,7 @@ static ApiStatus DispatchLuaEvtSlot(size_t slotIndex, Evt* script, bool isInitia
     lua_pushboolean(sL, isInitialCall ? 1 : 0);
 
     ApiStatus status = ApiStatus_DONE2;
+    ArmInstructionLimit(sL);
     if (lua_pcall(sL, 1, 1, 0) != LUA_OK) {
         const char* err = lua_tostring(sL, -1);
         SPDLOG_ERROR("LuaRuntime: EVT API '{}' error: {}", sEvtSlots[slotIndex].name, err ? err : "(unknown)");
@@ -153,8 +163,12 @@ static int Lua_EvtGetArg(lua_State* L) {
         return luaL_error(L, "paperboat.evt.get_arg called outside an EVT API callback");
     }
     int idx = static_cast<int>(luaL_checkinteger(L, 1));
-    if (idx < 0 || idx >= 16) {
-        return luaL_error(L, "EVT arg index out of range: %d", idx);
+    // ptrReadPos points right after (op, argc, fnPtr); ptrReadPos[-2] is total argc including fnPtr.
+    int maxArgs = static_cast<int>(sActiveEvt.script->ptrReadPos[-2]) - 1;
+    if (maxArgs < 0) maxArgs = 0;
+    if (maxArgs > 16) maxArgs = 16;
+    if (idx < 0 || idx >= maxArgs) {
+        return luaL_error(L, "EVT arg index out of range: %d (argc=%d)", idx, maxArgs);
     }
     s32 val = evt_get_variable(sActiveEvt.script, sActiveEvt.script->ptrReadPos[idx]);
     lua_pushinteger(L, val);
@@ -167,8 +181,11 @@ static int Lua_EvtSetArg(lua_State* L) {
     }
     int idx = static_cast<int>(luaL_checkinteger(L, 1));
     s32 val = static_cast<s32>(luaL_checkinteger(L, 2));
-    if (idx < 0 || idx >= 16) {
-        return luaL_error(L, "EVT arg index out of range: %d", idx);
+    int maxArgs = static_cast<int>(sActiveEvt.script->ptrReadPos[-2]) - 1;
+    if (maxArgs < 0) maxArgs = 0;
+    if (maxArgs > 16) maxArgs = 16;
+    if (idx < 0 || idx >= maxArgs) {
+        return luaL_error(L, "EVT arg index out of range: %d (argc=%d)", idx, maxArgs);
     }
     evt_set_variable(sActiveEvt.script, sActiveEvt.script->ptrReadPos[idx], val);
     return 0;
@@ -258,11 +275,19 @@ static void OpenSandboxedLibraries(lua_State* L) {
         luaL_requiref(L, lib->name, lib->func, 1);
         lua_pop(L, 1);
     }
-    // Strip file-loading globals from base library to keep the sandbox strict.
+    // Strip file-loading and binary-bytecode globals to keep the sandbox strict.
     lua_pushnil(L);
     lua_setglobal(L, "dofile");
     lua_pushnil(L);
     lua_setglobal(L, "loadfile");
+    lua_pushnil(L);
+    lua_setglobal(L, "load");
+    lua_getglobal(L, "string");
+    if (lua_istable(L, -1)) {
+        lua_pushnil(L);
+        lua_setfield(L, -2, "dump");
+    }
+    lua_pop(L, 1);
 }
 
 static void RegisterPaperboatApi(lua_State* L) {
@@ -323,9 +348,12 @@ static void DispatchVoidStringEvent(const char* name, const char* arg) {
     if (sL == nullptr) return;
     auto it = sEventCallbacks.find(name);
     if (it == sEventCallbacks.end()) return;
-    for (int ref : it->second) {
+    // Snapshot refs so callbacks registering new listeners via paperboat.on() cannot invalidate iterators.
+    const std::vector<int> refs = it->second;
+    for (int ref : refs) {
         lua_rawgeti(sL, LUA_REGISTRYINDEX, ref);
         lua_pushstring(sL, arg != nullptr ? arg : "");
+        ArmInstructionLimit(sL);
         if (lua_pcall(sL, 1, 0, 0) != LUA_OK) {
             SPDLOG_ERROR("LuaRuntime: '{}' callback error: {}", name, lua_tostring(sL, -1));
             lua_pop(sL, 1);
@@ -338,12 +366,14 @@ static void DispatchMutateIntEvent(const char* name, int32_t* value, int32_t ext
     if (sL == nullptr || value == nullptr) return;
     auto it = sEventCallbacks.find(name);
     if (it == sEventCallbacks.end()) return;
-    for (int ref : it->second) {
+    const std::vector<int> refs = it->second;
+    for (int ref : refs) {
         lua_rawgeti(sL, LUA_REGISTRYINDEX, ref);
         int nargs = 1;
         if (numExtra >= 1) { lua_pushinteger(sL, extra1); ++nargs; }
         if (numExtra >= 2) { lua_pushinteger(sL, extra2); ++nargs; }
         lua_pushinteger(sL, *value);
+        ArmInstructionLimit(sL);
         if (lua_pcall(sL, nargs, 1, 0) != LUA_OK) {
             SPDLOG_ERROR("LuaRuntime: '{}' callback error: {}", name, lua_tostring(sL, -1));
             lua_pop(sL, 1);
@@ -356,7 +386,7 @@ static void DispatchMutateIntEvent(const char* name, int32_t* value, int32_t ext
     }
 }
 
-void Init() {
+void RegisterEventHooks() {
     if (sHooksRegistered) {
         return;
     }
@@ -419,6 +449,7 @@ bool ExecuteString(const std::string& code, const std::string& chunkName, std::s
         return false;
     }
 
+    ArmInstructionLimit(sL);
     if (lua_pcall(sL, 0, 0, 0) != LUA_OK) {
         const char* err = lua_tostring(sL, -1);
         if (error) *error = err ? err : "Lua runtime error";
@@ -429,7 +460,6 @@ bool ExecuteString(const std::string& code, const std::string& chunkName, std::s
 }
 
 void LoadFromActiveCampaign() {
-    Init();
     Shutdown();
 
     const ModManager::ModManifest* campaign = ModManager::GetActiveCampaign();

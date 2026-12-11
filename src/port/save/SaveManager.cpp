@@ -532,12 +532,11 @@ void SaveManager_Init() {
         event->Cancelled = true;
 
         SaveData* saveData = (SaveData*) ev->saveData;
+        ordered_json jsonSaveFile = ConvertSaveData_to_JSON(saveData);
         const std::string activeCampaignId = ModManager::GetActiveCampaignId();
         if (!activeCampaignId.empty()) {
-            strncpy(saveData->modName, activeCampaignId.c_str(), sizeof(saveData->modName) - 1);
-            saveData->modName[sizeof(saveData->modName) - 1] = '\0';
+            jsonSaveFile["campaignId"] = activeCampaignId;
         }
-        ordered_json jsonSaveFile = ConvertSaveData_to_JSON(saveData);
 
         if (!jsonSaveFile.empty()) {
             std::string fileName = fmt::format("file{}.json", saveData->saveSlot);

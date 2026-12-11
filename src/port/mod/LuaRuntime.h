@@ -5,8 +5,8 @@
 
 namespace LuaRuntime {
 
-// Initializes the event hook bridge once at startup.
-void Init();
+// Registers GameEvent listeners (must be called AFTER PortEnhancements_Init()).
+void RegisterEventHooks();
 
 // Shuts down and destroys the active campaign's Lua VM (if any).
 void Shutdown();

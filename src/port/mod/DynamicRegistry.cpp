@@ -151,57 +151,70 @@ bool LoadMapsJson(const std::string& jsonText, std::string* error) {
     }
 
     size_t added = 0;
-    for (const auto& entry : root["maps"]) {
-        if (!entry.is_object()) {
-            continue;
-        }
-        const std::string mapName = entry.value("id", "");
-        if (mapName.empty()) {
-            continue;
-        }
+    try {
+        for (const auto& entry : root["maps"]) {
+            if (!entry.is_object()) {
+                continue;
+            }
+            const std::string mapName = entry.value("id", "");
+            if (mapName.empty() || mapName.size() > 15) {
+                SPDLOG_WARN("DynamicRegistry: skipping invalid map id '{}' (must be 1..15 chars)", mapName);
+                continue;
+            }
 
-        auto reg = std::make_unique<RegisteredMap>();
-        reg->areaID = static_cast<s16>(entry.value("areaID", 0));
-        reg->mapID = static_cast<s16>(entry.value("mapID", 0));
-        reg->id = mapName;
-        reg->bgName = entry.value("bgName", "");
+            const std::string mainScriptName = entry.value("mainScript", "");
+            EvtScript* mainScript = mainScriptName.empty() ? nullptr : RuntimeEvt::GetScript(mainScriptName);
+            if (!mainScriptName.empty() && mainScript == nullptr) {
+                SPDLOG_WARN("DynamicRegistry: skipping map '{}' because mainScript '{}' was not found", mapName,
+                            mainScriptName);
+                continue;
+            }
 
-        if (entry.contains("entries") && entry["entries"].is_array()) {
-            for (const auto& e : entry["entries"]) {
-                if (e.is_array() && e.size() >= 4) {
-                    Vec4f v;
-                    v.x = e[0].get<f32>();
-                    v.y = e[1].get<f32>();
-                    v.z = e[2].get<f32>();
-                    v.yaw = e[3].get<f32>();
-                    reg->entryList.push_back(v);
+            auto reg = std::make_unique<RegisteredMap>();
+            reg->areaID = static_cast<s16>(entry.value("areaID", 0));
+            reg->mapID = static_cast<s16>(entry.value("mapID", 0));
+            reg->id = mapName;
+            reg->bgName = entry.value("bgName", "");
+
+            if (entry.contains("entries") && entry["entries"].is_array()) {
+                for (const auto& e : entry["entries"]) {
+                    if (e.is_array() && e.size() >= 4) {
+                        Vec4f v;
+                        v.x = e[0].get<f32>();
+                        v.y = e[1].get<f32>();
+                        v.z = e[2].get<f32>();
+                        v.yaw = e[3].get<f32>();
+                        reg->entryList.push_back(v);
+                    }
                 }
             }
+
+            reg->settings.entryList =
+                reg->entryList.empty() ? nullptr : reinterpret_cast<EntryList*>(reg->entryList.data());
+            reg->settings.entryCount = static_cast<s32>(reg->entryList.size());
+            reg->settings.tattle.msgID = entry.value("tattleMsg", 0);
+            reg->settings.main = mainScript;
+
+            reg->config.id = reg->id.data();
+            reg->config.settings = &reg->settings;
+            reg->config.dmaStart = nullptr;
+            reg->config.dmaEnd = nullptr;
+            reg->config.dmaDest = nullptr;
+            reg->config.bgName = reg->bgName.empty() ? nullptr : reg->bgName.data();
+            reg->config.init = nullptr;
+            reg->config.songVariation = static_cast<s32>(entry.value("songVariation", 0));
+
+            RegisteredMap* raw = reg.get();
+            sMaps.push_back(std::move(reg));
+            sMapsByIds[PackMapKey(raw->areaID, raw->mapID)] = raw;
+            sMapsByName[raw->id] = raw;
+            ++added;
         }
-
-        reg->settings.entryList = reg->entryList.empty() ? nullptr : reinterpret_cast<EntryList*>(reg->entryList.data());
-        reg->settings.entryCount = static_cast<s32>(reg->entryList.size());
-        reg->settings.tattle.msgID = entry.value("tattleMsg", 0);
-
-        const std::string mainScriptName = entry.value("mainScript", "");
-        if (!mainScriptName.empty()) {
-            reg->settings.main = RuntimeEvt::GetScript(mainScriptName);
+    } catch (const std::exception& ex) {
+        if (error) {
+            *error = std::string("Malformed maps registry entry: ") + ex.what();
         }
-
-        reg->config.id = reg->id.data();
-        reg->config.settings = &reg->settings;
-        reg->config.dmaStart = nullptr;
-        reg->config.dmaEnd = nullptr;
-        reg->config.dmaDest = nullptr;
-        reg->config.bgName = reg->bgName.empty() ? nullptr : reg->bgName.data();
-        reg->config.init = nullptr;
-        reg->config.songVariation = static_cast<s32>(entry.value("songVariation", 0));
-
-        RegisteredMap* raw = reg.get();
-        sMaps.push_back(std::move(reg));
-        sMapsByIds[PackMapKey(raw->areaID, raw->mapID)] = raw;
-        sMapsByName[raw->id] = raw;
-        ++added;
+        return false;
     }
 
     SPDLOG_INFO("DynamicRegistry: registered {} campaign maps", added);

@@ -8,6 +8,7 @@
 #include "port/build.h"
 #include "port/enhancements/PortEnhancements.h"
 #include "port/enhancements/gameplay/ActorBlueprints.h"
+#include "port/mod/LuaRuntime.h"
 #include "port/mod/ModManager.h"
 #include "port/mod/TableOverlays.h"
 #include "port/interpolation/FrameInterpolation.h"
@@ -968,6 +969,7 @@ void GameEngine::Create(int argc, char* argv[]) {
     instance->FinishInit();
     PaperboatGui::SetupGuiElements();
     PortEnhancements_Init();
+    LuaRuntime::RegisterEventHooks();
     ShipInit::InitAll();
     instance->AudioInit();
 }

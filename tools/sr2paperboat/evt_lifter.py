@@ -6,17 +6,17 @@ import struct
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional
 
-# Canonical EVT opcodes (from include/evt.h)
+# Canonical EVT opcodes (exact 0-indexed enum values from include/evt.h)
 EVT_OP_END = 1
-EVT_OP_USE_BUF = 49
-EVT_OP_USE_FBUF = 55
-EVT_OP_CALL = 68
-EVT_OP_EXEC = 69
-EVT_OP_EXEC_GET_TID = 70
-EVT_OP_EXEC_WAIT = 71
-EVT_OP_BIND_TRIGGER = 72
-EVT_OP_JUMP = 75
-EVT_OP_BIND_PADLOCK = 79
+EVT_OP_USE_BUF = 48
+EVT_OP_USE_FBUF = 54
+EVT_OP_CALL = 67
+EVT_OP_EXEC = 68
+EVT_OP_EXEC_GET_TID = 69
+EVT_OP_EXEC_WAIT = 70
+EVT_OP_BIND_TRIGGER = 71
+EVT_OP_JUMP = 74
+EVT_OP_BIND_PADLOCK = 78
 
 # Opcodes whose first argument (arg 0) is an N64 pointer to a child EvtScript.
 SCRIPT_PTR_OPCODES = {
