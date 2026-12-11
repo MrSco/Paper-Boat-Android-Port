@@ -18,8 +18,9 @@ TEX_TYPE_CI8 = 4
 TEX_TYPE_IA8 = 8
 BG_VRAM_BASE = 0x80200000
 
-# Canonical Paper Mario (USA 1.0) message block ROM offset.
+# Canonical Paper Mario (USA 1.0) message block & sprite header ROM offsets.
 US_MSG_ROM_START = 0x01B83000
+US_SPRITE_HEADER_ROM_START = 0x01943010
 
 # Sub-images inside MapFS "title_data" (matches assets/yaml/us/title_screen.yml)
 TITLE_DATA_IMAGES = [
@@ -214,6 +215,131 @@ def extract_changed_background_o2r(vanilla_rom: bytes, patched_rom: bytes | byte
         raw = read_mapfs_entry_bytes(patched_rom, p_tbl[name], decompress=True)
         out.update(convert_pm64_background_o2r(name, raw))
     return out
+
+
+def byteswap_pm64_sprite(raw_be: bytes) -> bytes:
+    """Convert decompressed big-endian N64 sprite bytes to PaperBoat native little-endian (SpriteFactory.cpp)."""
+    size = len(raw_be)
+    if size < 16:
+        return raw_be
+    buf = bytearray(raw_be)
+
+    rasters_off, palettes_off = struct.unpack_from(">II", buf, 0)
+    _bswap32_in_place(buf, 0, 4)
+
+    # Walk & swap animListStart[] (-1 terminated) starting at 0x10
+    anim_offsets = []
+    pos = 0x10
+    while pos + 4 <= size:
+        val = struct.unpack_from(">I", buf, pos)[0]
+        _bswap32_in_place(buf, pos, 1)
+        pos += 4
+        if val == 0xFFFFFFFF:
+            break
+        anim_offsets.append(val)
+
+    # Swap raster pointer list + each SpriteRasterCacheEntry image offset
+    if 0 < rasters_off < size:
+        pos = rasters_off
+        while pos + 4 <= size:
+            val = struct.unpack_from(">I", buf, pos)[0]
+            _bswap32_in_place(buf, pos, 1)
+            pos += 4
+            if val == 0xFFFFFFFF:
+                break
+            if 0 < val < size - 4:
+                _bswap32_in_place(buf, val, 1)
+
+    # Swap palette pointer list (palette RGBA5551 bytes themselves stay big-endian for Fast3D)
+    if 0 < palettes_off < size:
+        pos = palettes_off
+        while pos + 4 <= size:
+            val = struct.unpack_from(">I", buf, pos)[0]
+            _bswap32_in_place(buf, pos, 1)
+            pos += 4
+            if val == 0xFFFFFFFF:
+                break
+
+    # Swap animation component lists, component headers, and command lists (deduplicated)
+    seen_anims = set()
+    seen_comps = set()
+    seen_cmds = set()
+    for anim_off in anim_offsets:
+        if not (0 < anim_off < size) or anim_off in seen_anims:
+            continue
+        seen_anims.add(anim_off)
+        cpos = anim_off
+        while cpos + 4 <= size:
+            comp_off = struct.unpack_from(">I", buf, cpos)[0]
+            _bswap32_in_place(buf, cpos, 1)
+            cpos += 4
+            if comp_off == 0xFFFFFFFF:
+                break
+            if not (0 < comp_off < size - 12) or comp_off in seen_comps:
+                continue
+            seen_comps.add(comp_off)
+            cmd_off, cmd_size = struct.unpack_from(">Ih", buf, comp_off)
+            _bswap32_in_place(buf, comp_off, 1)
+            _bswap16_in_place(buf, comp_off + 4, 4)
+            if 0 < cmd_off < size and cmd_size > 0 and cmd_off not in seen_cmds:
+                seen_cmds.add(cmd_off)
+                num_cmds = min(cmd_size // 2, (size - cmd_off) // 2)
+                _bswap16_in_place(buf, cmd_off, num_cmds)
+
+    return bytes(buf)
+
+
+def _parse_npc_sprite_raw(rom: bytes | bytearray, base: int = US_SPRITE_HEADER_ROM_START) -> Dict[int, bytes]:
+    if base + 16 > len(rom):
+        return {}
+    _h0, _h1, npc_idx_rel, _h3 = struct.unpack_from(">4I", rom, base)
+    idx_base = base + npc_idx_rel
+    if idx_base + 8 > len(rom):
+        return {}
+    first_off = struct.unpack_from(">I", rom, idx_base)[0]
+    count = first_off // 4
+    if count <= 1 or idx_base + count * 4 > len(rom):
+        return {}
+    offs = list(struct.unpack_from(f">{count}I", rom, idx_base))
+
+    sprites: Dict[int, bytes] = {}
+    for i in range(count - 1):
+        start = idx_base + offs[i]
+        end = idx_base + offs[i + 1]
+        if start >= end or end > len(rom):
+            continue
+        sprites[i] = bytes(rom[start:end])
+    return sprites
+
+
+def extract_changed_npc_sprites_o2r(
+    vanilla_rom: bytes,
+    patched_rom: bytes | bytearray,
+    base: int = US_SPRITE_HEADER_ROM_START,
+) -> Tuple[Dict[str, bytes], int, int]:
+    """Return ({'sprites/npc_sprite_XXX': o2r_blob}, added_count, modified_count)."""
+    from .pmsr import decompress_yay0
+
+    v_spr = _parse_npc_sprite_raw(vanilla_rom, base)
+    p_spr = _parse_npc_sprite_raw(patched_rom, base)
+
+    out: Dict[str, bytes] = {}
+    added = 0
+    modified = 0
+    for idx, p_raw in p_spr.items():
+        v_raw = v_spr.get(idx)
+        if v_raw == p_raw:
+            continue
+        p_dec = decompress_yay0(p_raw) if p_raw[:4] == b"Yay0" else p_raw
+        if v_raw is None:
+            added += 1
+        else:
+            v_dec = decompress_yay0(v_raw) if v_raw[:4] == b"Yay0" else v_raw
+            if v_dec == p_dec:
+                continue
+            modified += 1
+        out[f"sprites/npc_sprite_{idx:03d}"] = pack_o2r_blob(byteswap_pm64_sprite(p_dec))
+    return out, added, modified
 
 
 def parse_message_table(

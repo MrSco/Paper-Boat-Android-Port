@@ -17,6 +17,7 @@ from .o2r_resources import (
     extract_changed_background_o2r,
     extract_changed_collision_o2r,
     extract_changed_message_blobs,
+    extract_changed_npc_sprites_o2r,
     extract_title_screen_o2r,
 )
 from .pack import build_manifest, write_mod_o2r
@@ -92,6 +93,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
     bg_blobs = extract_changed_background_o2r(vanilla_rom, patched_rom)
     extra_files.update(bg_blobs)
 
+    spr_blobs, spr_added, spr_modified = extract_changed_npc_sprites_o2r(vanilla_rom, patched_rom)
+    extra_files.update(spr_blobs)
+
     mapfs_count = 0
     if args.extract_mapfs:
         mapfs_blobs = extract_changed_mapfs_blobs(vanilla_rom, patched_rom)
@@ -131,6 +135,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     print(f"  Title assets:     {len(title_blobs)}")
     print(f"  Backgrounds (.o2r):{len(bg_blobs)}")
     print(f"  Collisions (.o2r):{len(coll_blobs)}")
+    print(f"  NPC Sprites(.o2r):{spr_added} added, {spr_modified} modified")
     if mapfs_count:
         print(f"  Raw MapFS blobs:  {mapfs_count}")
     print(f"  Actor blueprints: {actor_count} enemies")
