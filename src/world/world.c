@@ -8,6 +8,7 @@
 #include "model.h"
 #include <string.h>
 #include "port/Engine.h"
+#include "port/mod/DynamicRegistry.h"
 #include "port/patches/Patches.h"
 #include "port/shape_loader.h"
 #include "world/surfaces.h"
@@ -103,9 +104,12 @@ void load_map_by_IDs(s16 areaID, s16 mapID, s16 loadType) {
 
     gGameStatusPtr->mapShop = nullptr;
 
-    ASSERT_MSG(areaID < ARRAY_COUNT(gAreas) - 1, "Invalid area ID %d", areaID);
-    ASSERT_MSG(mapID < gAreas[areaID].mapCount, "Invalid map ID %d in %s", mapID, gAreas[areaID].id);
-    mapConfig = &gAreas[areaID].maps[mapID];
+    mapConfig = ModRegistry_ResolveMapConfig(areaID, mapID);
+    if (mapConfig == nullptr) {
+        ASSERT_MSG(areaID < ARRAY_COUNT(gAreas) - 1, "Invalid area ID %d", areaID);
+        ASSERT_MSG(mapID < gAreas[areaID].mapCount, "Invalid map ID %d in %s", mapID, gAreas[areaID].id);
+        mapConfig = &gAreas[areaID].maps[mapID];
+    }
 
 #if DX_DEBUG_MENU
     dx_debug_set_map_info(mapConfig->id, gGameStatus.entryID);
@@ -247,6 +251,10 @@ NODISCARD s32 get_map_IDs_by_name(const char* mapName, s16* areaID, s16* mapID) 
     s32 i;
     s32 j;
     MapConfig* maps;
+
+    if (ModRegistry_FindMapByName(mapName, areaID, mapID)) {
+        return true;
+    }
 
     // TODO: Potentially a fake match? Difficult to not set the temp in the for conditional.
     for (i = 0; (maps = gAreas[i].maps) != nullptr; i++) {

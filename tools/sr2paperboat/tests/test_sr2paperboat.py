@@ -10,6 +10,14 @@ import zipfile
 from pathlib import Path
 
 from sr2paperboat.audit import audit_pmsr_records
+from sr2paperboat.evt_lifter import (
+    EVT_OP_CALL,
+    EVT_OP_END,
+    EVT_OP_EXEC,
+    EVT_OP_USE_BUF,
+    build_evt_bundle,
+    lift_evt_script,
+)
 from sr2paperboat.pack import build_manifest, sanitize_namespace, write_mod_o2r
 from sr2paperboat.pmsr import (
     PatchRecord,
@@ -119,6 +127,40 @@ class TestSr2Paperboat(unittest.TestCase):
                 parsed = json.loads(zf.read("mod.json"))
                 self.assertEqual(parsed["format"], "paperboat-mod")
                 self.assertEqual(parsed["requires"]["features"], ["tables"])
+
+    def test_evt_lifter_relocations(self) -> None:
+        # Synthetic 32-bit big-endian EVT script:
+        #   Call(0x802C0000, 10)  -> resolved to "SetNpcPos"
+        #   Call(0x804081A0)      -> unresolved Star Rod custom ASM -> "sub_804081a0"
+        #   Exec(0x80241000)      -> script reloc "child_script"
+        #   UseBuf(0x80242000)    -> data reloc "buf_80242000"
+        #   End
+        raw = struct.pack(
+            ">IIIIIIIIIIIIII",
+            EVT_OP_CALL, 2, 0x802C0000, 10,
+            EVT_OP_CALL, 1, 0x804081A0,
+            EVT_OP_EXEC, 1, 0x80241000,
+            EVT_OP_USE_BUF, 1, 0x80242000,
+            EVT_OP_END,
+        ) + struct.pack(">I", 0)
+
+        lifted = lift_evt_script(
+            raw,
+            0,
+            name="main_script",
+            api_symbols={0x802C0000: "SetNpcPos"},
+            script_names={0x80241000: "child_script"},
+        )
+        self.assertEqual(lifted.unresolved_calls, ["0x804081a0"])
+        self.assertEqual(len(lifted.relocs), 4)
+        self.assertEqual(lifted.relocs[0], {"wordIndex": 2, "kind": "api", "target": "SetNpcPos"})
+        self.assertEqual(lifted.relocs[1], {"wordIndex": 6, "kind": "api", "target": "sub_804081a0"})
+        self.assertEqual(lifted.relocs[2], {"wordIndex": 9, "kind": "script", "target": "child_script"})
+        self.assertEqual(lifted.relocs[3], {"wordIndex": 12, "kind": "data", "target": "buf_80242000"})
+
+        bundle = build_evt_bundle([lifted], buffers={"buf_80242000": [1, 2, 3]})
+        self.assertEqual(bundle["format"], "paperboat-evt-bundle")
+        self.assertIn("main_script", bundle["scripts"])
 
 
 if __name__ == "__main__":

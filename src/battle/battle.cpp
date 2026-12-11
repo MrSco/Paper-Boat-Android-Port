@@ -6,6 +6,7 @@
 #include "sprite.h"
 #include "game_modes.h"
 #include "battle/states/states.h"
+#include "port/mod/DynamicRegistry.h"
 
 extern "C" {
 
@@ -127,17 +128,19 @@ void reset_battle_status(void) {
 }
 
 void load_battle_section(void) {
-    BattleArea* battleArea = &gBattleAreas[UNPACK_BTL_AREA(gCurrentBattleID)];
-    s32 battleIdx = UNPACK_BTL_INDEX(gCurrentBattleID);
+    if (!ModRegistry_ResolveBattle(gCurrentBattleID, gCurrentStageID, &gCurrentBattlePtr, &gCurrentStagePtr)) {
+        BattleArea* battleArea = &gBattleAreas[UNPACK_BTL_AREA(gCurrentBattleID)];
+        s32 battleIdx = UNPACK_BTL_INDEX(gCurrentBattleID);
 
-    dma_copy((u8*)battleArea->dmaStart, (u8*)battleArea->dmaEnd, (u8*)battleArea->dmaDest);
+        dma_copy((u8*)battleArea->dmaStart, (u8*)battleArea->dmaEnd, (u8*)battleArea->dmaDest);
 
-    gCurrentBattlePtr = &(*battleArea->battles)[battleIdx];
+        gCurrentBattlePtr = &(*battleArea->battles)[battleIdx];
 
-    if (gCurrentStageID < 0) {
-        gCurrentStagePtr = nullptr;
-    } else {
-        gCurrentStagePtr = &(*battleArea->stages)[gCurrentStageID];
+        if (gCurrentStageID < 0) {
+            gCurrentStagePtr = nullptr;
+        } else {
+            gCurrentStagePtr = &(*battleArea->stages)[gCurrentStageID];
+        }
     }
 
     btl_set_state(BATTLE_STATE_START);

@@ -1,4 +1,5 @@
 #include "ModManager.h"
+#include "DynamicRegistry.h"
 #include "TableOverlays.h"
 
 #include "port/ui/cvar_prefixes.h"
@@ -28,6 +29,8 @@ namespace ModManager {
 
 static const std::unordered_set<std::string> sSupportedFeatures = {
     "tables",
+    "evt",
+    "maps",
 };
 
 static std::vector<ModManifest> sCampaigns;
@@ -262,6 +265,7 @@ void Init() {
         SPDLOG_INFO("ModManager: Mounted campaign '{}' v{} (id={}, saves={})", campaign.name, campaign.version,
                     campaign.id, GetSaveDirectory());
         TableOverlays::ApplyFromActiveCampaign();
+        DynamicRegistry::LoadFromActiveCampaign();
         return;
     }
 
