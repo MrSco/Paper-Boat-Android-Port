@@ -99,9 +99,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
     spr_blobs, spr_added, spr_modified = extract_changed_npc_sprites_o2r(vanilla_rom, patched_rom)
     extra_files.update(spr_blobs)
 
-    maps_payload, added_map_count = diff_added_maps(vanilla_rom, patched_rom)
+    maps_payload, evt_bundle, added_map_count, lifted_evt_count = diff_added_maps(vanilla_rom, patched_rom)
     if added_map_count > 0:
         extra_files["maps/registry.json"] = (json.dumps(maps_payload, indent=2) + "\n").encode("utf-8")
+    if lifted_evt_count > 0:
+        extra_files["evt/bundle.pbevt.json"] = (json.dumps(evt_bundle, indent=2) + "\n").encode("utf-8")
 
     battles_payload, added_battle_count = diff_added_battles(vanilla_rom, patched_rom)
     if added_battle_count > 0:
@@ -156,7 +158,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     print(f"  Backgrounds (.o2r):{len(bg_blobs)}")
     print(f"  Collisions (.o2r):{len(coll_blobs)}")
     print(f"  NPC Sprites(.o2r):{spr_added} added, {spr_modified} modified")
-    print(f"  Added Maps:       {added_map_count}")
+    print(f"  Added Maps:       {added_map_count} ({lifted_evt_count} lifted EVT scripts)")
     print(f"  Added Battles:    {added_battle_count}")
     if torch_shape_files:
         print(f"  Shapes (Torch):   {torch_shape_files} files")

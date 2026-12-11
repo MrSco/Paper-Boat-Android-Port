@@ -5,6 +5,8 @@ from __future__ import annotations
 import struct
 from typing import Any, Dict, List, Optional, Tuple
 
+from .evt_lifter import LiftedScript, build_evt_bundle, lift_evt_script
+
 US_VANILLA_AREAS_OFFSET = 0x06E900
 US_MAIN_VRAM_DELTA = 0x80024C00  # ROM 0x1000 -> VRAM 0x80025C00
 EXPANDED_ROM_BASE = 0x02800000
@@ -124,19 +126,91 @@ def parse_areas_from_rom(
 def diff_added_maps(
     vanilla_rom: bytes,
     patched_rom: bytes | bytearray,
-) -> Tuple[Dict[str, Any], int]:
-    """Return a paperboat-map-registry JSON dict for every map added by the Star Rod mod."""
+    api_symbols: Optional[Dict[int, str]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any], int, int]:
+    """Return (map_registry_json, evt_bundle_json, added_map_count, lifted_script_count)."""
     v_maps = parse_areas_from_rom(vanilla_rom, US_VANILLA_AREAS_OFFSET)
     p_maps = parse_areas_from_rom(patched_rom)
 
-    added = [
-        p_maps[name]
-        for name in sorted(p_maps.keys())
-        if name not in v_maps
-    ]
-    payload = {
+    areas_offset = find_areas_offset(patched_rom)
+    rom_len = len(patched_rom)
+    lifted_scripts: List[LiftedScript] = []
+    added_entries: List[Dict[str, Any]] = []
+
+    # Build lookup of (area_id, map_id) -> DMA segment & main VRAM for added maps
+    seg_info: Dict[str, Tuple[int, int, int, int]] = {}
+    for area_id in range(32):
+        a_off = areas_offset + area_id * AREA_CONFIG_SIZE
+        if a_off + AREA_CONFIG_SIZE > rom_len:
+            break
+        map_count, maps_vram, _id_v, _n_v = struct.unpack_from(AREA_CONFIG_FMT, patched_rom, a_off)
+        if map_count == 0 or maps_vram == 0 or map_count > 128:
+            break
+        m_base = _vram_to_rom(maps_vram, rom_len)
+        if m_base < 0:
+            break
+        for map_id in range(map_count):
+            m_off = m_base + map_id * MAP_CONFIG_SIZE
+            if m_off + MAP_CONFIG_SIZE > rom_len:
+                break
+            id_v, set_v, ds, de, dd, _bg_v, _init, _sv = struct.unpack_from(MAP_CONFIG_FMT, patched_rom, m_off)
+            name = _read_cstr(patched_rom, id_v)
+            if name and name not in v_maps and ds > 0 and de > ds and de <= rom_len:
+                if dd <= set_v < dd + (de - ds):
+                    s_off = ds + (set_v - dd)
+                    if s_off + 0x14 <= de:
+                        main_v = struct.unpack_from(">I", patched_rom, s_off + 0x10)[0]
+                        if dd <= main_v < dd + (de - ds):
+                            seg_info[name] = (ds, de, dd, main_v)
+
+    for name in sorted(p_maps.keys()):
+        if name in v_maps:
+            continue
+        entry = dict(p_maps[name])
+        if name in seg_info:
+            ds, de, dd, main_v = seg_info[name]
+            seg_bytes = patched_rom[ds:de]
+            # Recursively lift Main + child scripts within this map segment
+            queue = [(main_v, f"{name}_main")]
+            seen_vrams = {main_v: f"{name}_main"}
+            idx = 0
+            while idx < len(queue) and len(queue) < 64:
+                cur_v, cur_name = queue[idx]
+                idx += 1
+                try:
+                    ls = lift_evt_script(
+                        seg_bytes,
+                        cur_v - dd,
+                        name=cur_name,
+                        api_symbols=api_symbols,
+                        script_names=seen_vrams,
+                    )
+                except ValueError:
+                    continue
+                # Rewrite any newly discovered child script names deterministically
+                for child_v in ls.referenced_scripts:
+                    if dd <= child_v < dd + (de - ds) and child_v not in seen_vrams:
+                        child_name = f"{name}_evt_{child_v:08x}"
+                        seen_vrams[child_v] = child_name
+                        queue.append((child_v, child_name))
+                # Update relocs with final child script names
+                for rel in ls.relocs:
+                    if rel["kind"] == "script" and rel["target"].startswith("evt_"):
+                        try:
+                            addr = int(rel["target"][4:], 16)
+                            if addr in seen_vrams:
+                                rel["target"] = seen_vrams[addr]
+                        except ValueError:
+                            pass
+                lifted_scripts.append(ls)
+            if any(s.name == f"{name}_main" for s in lifted_scripts):
+                entry["mainScript"] = f"{name}_main"
+        added_entries.append(entry)
+
+    map_registry = {
         "format": "paperboat-map-registry",
         "version": 1,
-        "maps": added,
+        "maps": added_entries,
     }
-    return payload, len(added)
+    evt_bundle = build_evt_bundle(lifted_scripts)
+    return map_registry, evt_bundle, len(added_entries), len(lifted_scripts)
