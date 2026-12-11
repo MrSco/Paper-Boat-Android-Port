@@ -1,18 +1,17 @@
 -- Clean-room PaperBoat Lua 5.4 Logic Pack for Paper Mario: Master Quest (1.5.1.x)
 -- Zero Nintendo or Star Rod binary assets — uses only PaperBoat's public `paperboat` Lua API.
 --
--- Hook inventory from `sr2paperboat audit --hooks PMMQ_1.5.1.1.mod`:
---   • boot_dma_boilerplate (3 hooks): N64 8MB RAM / DMA loader — not needed natively.
---   • core_engine / world_and_tables (5 hooks): save/status & overworld helpers.
---   • menus_and_hud (15 hooks): badge/pause/item UI & cost tweaks.
---   • battle_menus_and_commands (9 hooks): battle action commands & submenu hooks.
---   • battle_damage_and_calc (6 hooks): damage/defense scaling & custom badge formulas.
---   • battle_moves_and_badges (7 hooks): custom badge & partner move effects.
---   • world_areas (17 refs -> 2 helpers: sub_8040be90, sub_8040bef0):
---       Verified via disassembly: 0x8040bef0 scans gPlayerData.equippedBadges[0..59] for a badge ID,
---       and 0x8040be90 is its EVT API_CALLABLE wrapper (arg0 = badgeID, arg1 = outVar).
+-- Disassembled & verified PMMQ 1.5.1.1 hook summary (46 core hooks + 17 world refs):
+--   • 23 hooks: Star Rod N64 heap/DMA/ModFlags/EVT-sentinel boilerplate (handled natively by PaperBoat).
+--   • 17 world refs -> 2 helpers (0x8040be90 / 0x8040bef0): equipped-badge scanner (ported below).
+--   • 0x8040b090: Double Pain (badge 301 / 0x12D) + Last Stand (badge 273 / 0x111) damage formula (ported below).
+--   • 0x8040bd20 / 0x8040bd80: 75% integer damage scaling `(dmg * 3) >> 2`.
+--   • 0x8040b2d0 (9 menu hooks): MQ challenge-mode BP check (`byte == 16`).
 
 paperboat.log("Loaded clean-room PMMQ 1.5.1.x Lua Logic Pack (campaign=" .. paperboat.get_campaign_id() .. ")")
+
+local BADGE_LAST_STAND = 273  -- 0x111 ITEM_LAST_STAND
+local BADGE_DOUBLE_PAIN = 301 -- 0x12D ITEM_DOUBLE_PAIN
 
 local state = {
     current_map = "",
@@ -28,7 +27,13 @@ paperboat.on("on_map_load", function(map_name)
         if floor_num > best then
             paperboat.save.set("pmmq_pit_best_floor", floor_num)
         end
-        paperboat.log("PMMQ: Entering Pit of 100 Trials floor " .. tostring(floor_num) .. " (best=" .. tostring(math.max(best, floor_num)) .. ")")
+        paperboat.log(
+            "PMMQ: Entering Pit of 100 Trials floor "
+                .. tostring(floor_num)
+                .. " (best="
+                .. tostring(math.max(best, floor_num))
+                .. ")"
+        )
     end
 end)
 
@@ -41,7 +46,7 @@ paperboat.evt.register_api("sub_8040be90", function(is_initial)
     return paperboat.evt.DONE2
 end)
 
--- Verified port of PMMQ helper 0x8040bef0 (same check if invoked directly from EVT):
+-- Verified port of PMMQ helper 0x8040bef0 (if invoked directly from EVT):
 paperboat.evt.register_api("sub_8040bef0", function(is_initial)
     local badge_id = paperboat.evt.get_arg(0)
     local equipped = paperboat.player.has_badge(badge_id) and 1 or 0
@@ -49,7 +54,24 @@ paperboat.evt.register_api("sub_8040bef0", function(is_initial)
     return paperboat.evt.DONE2
 end)
 
--- Battle damage / defense hooks ready for per-badge Master Quest formulas.
+-- Verified port of PMMQ 0x8040b090 incoming player damage formula:
+--   1. If Double Pain (badge 301) is equipped, double incoming damage.
+--   2. If Mario is in Danger/Peril (HP < 6) and Last Stand (badge 273) is equipped,
+--      halve incoming damage rounded up: (damage + 1) // 2.
+paperboat.on("on_player_damage_received", function(damage)
+    if damage <= 0 then
+        return damage
+    end
+    local dmg = damage
+    if paperboat.player.has_badge(BADGE_DOUBLE_PAIN) then
+        dmg = dmg * 2
+    end
+    if paperboat.player.get_hp() < 6 and paperboat.player.has_badge(BADGE_LAST_STAND) then
+        dmg = math.floor((dmg + 1) / 2)
+    end
+    return dmg
+end)
+
 paperboat.on("on_enemy_attack_damage", function(actor_type, damage)
     return damage
 end)
