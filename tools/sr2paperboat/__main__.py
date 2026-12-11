@@ -184,6 +184,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--json", help="Optional path to write structured JSON report.")
     p_audit.set_defaults(func=cmd_audit)
 
+    p_gui = sub.add_parser("gui", help="Launch the 1-click graphical desktop converter.")
+    p_gui.set_defaults(func=lambda _args: __import__("sr2paperboat.gui", fromlist=["launch_gui"]).launch_gui())
+
     p_conv = sub.add_parser("convert", help="Convert a Star Rod .mod + vanilla US ROM into an .o2r.")
     p_conv.add_argument("--rom", required=True, help="Path to vanilla Paper Mario (USA) .z64/.v64/.n64 ROM.")
     p_conv.add_argument("--mod", required=True, help="Path to Star Rod .mod file.")

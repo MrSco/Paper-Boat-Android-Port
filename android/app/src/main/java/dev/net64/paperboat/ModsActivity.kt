@@ -42,7 +42,8 @@ class ModsActivity : ComponentActivity() {
     private val importArchives =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNullOrEmpty()) return@registerForActivityResult
-            runInBackground("Importing…") {
+            ModStore.lastImportedCampaign = null
+            runInBackground("Importing / converting mod…") {
                 uris.mapNotNull { ModStore.importArchive(this, it) }
             }
         }
@@ -124,8 +125,8 @@ class ModsActivity : ComponentActivity() {
         )
 
         emptyLabel = TextView(this).apply {
-            text = "No mods yet.\n\nImport an .o2r or .zip, or a mod folder — or copy files straight into\n" +
-                "${GameAssets.modsDir(this@ModsActivity)}"
+            text = "No mods yet.\n\nTap 'Import .o2r / .mod' to pick a Star Rod .mod ROM hack directly\n" +
+                "(converted on-device automatically!) or an .o2r / .zip pack."
             setTextColor(SUBTLE)
             gravity = Gravity.CENTER
             setPadding(0, dp(24), 0, dp(24))
@@ -142,7 +143,7 @@ class ModsActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(8), 0, 0)
         }
-        actions.addView(button("Import mod") { importArchives.launch(arrayOf("*/*")) })
+        actions.addView(button("Import .o2r / .mod") { importArchives.launch(arrayOf("*/*")) })
         actions.addView(button("Import folder") { importFolder.launch(null) })
         actions.addView(button("Saves") { startActivity(Intent(this, SavesActivity::class.java)) })
         actions.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -268,10 +269,25 @@ class ModsActivity : ComponentActivity() {
                 progress.dismiss()
                 if (errors.isEmpty()) {
                     dirty = true
+                    val imported = ModStore.lastImportedCampaign
+                    ModStore.lastImportedCampaign = null
+                    refresh()
+                    if (imported != null) {
+                        AlertDialog.Builder(this)
+                            .setTitle("${imported.name} Ready!")
+                            .setMessage("Converted on-device (${imported.summary}).\n\nSwitch to this campaign and restart PaperBoat now?")
+                            .setPositiveButton("Play Now") { _, _ ->
+                                EngineSettings.changeString(this, "gSettings.ActiveCampaign", imported.id)
+                                restartGame()
+                            }
+                            .setNegativeButton("Later", null)
+                            .show()
+                    }
                 } else {
+                    ModStore.lastImportedCampaign = null
                     menuSounds.error(); Toast.makeText(this, errors.joinToString("\n\n"), Toast.LENGTH_LONG).show()
+                    refresh()
                 }
-                refresh()
             }
         }
     }

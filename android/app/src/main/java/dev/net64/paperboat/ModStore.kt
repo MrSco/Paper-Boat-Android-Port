@@ -21,6 +21,18 @@ import org.json.JSONObject
  */
 object ModStore {
 
+    init {
+        System.loadLibrary("SDL2")
+        System.loadLibrary("main")
+    }
+
+    private external fun nativeConvertStarRodMod(romPath: String, modPath: String, outO2rPath: String): String
+
+    data class ImportedCampaign(val id: String, val name: String, val summary: String)
+
+    /** Last Star Rod .mod converted during importArchive, so ModsActivity can offer 1-tap activation. */
+    @Volatile var lastImportedCampaign: ImportedCampaign? = null
+
     private const val TAG = "ModStore"
     private const val DISABLED_SUFFIX = ".disabled"
     private val ORDER_PREFIX = Regex("""^\d{3}_""")
@@ -152,11 +164,14 @@ object ModStore {
         return null
     }
 
-    /** Copies an `.o2r`/`.zip` picked through the document picker into the mods folder. */
+    /** Copies an `.o2r`/`.zip` — or converts a Star Rod `.mod` on-device — into the mods folder. */
     fun importArchive(context: Context, uri: Uri): String? {
         val displayName = queryDisplayName(context, uri) ?: return "Could not read the file's name."
+        if (displayName.endsWith(".mod", true)) {
+            return importStarRodMod(context, uri, displayName)
+        }
         if (!displayName.endsWith(".o2r", true) && !displayName.endsWith(".zip", true)) {
-            return "$displayName is not a mod. Mods are .o2r or .zip files, or folders."
+            return "$displayName is not a mod. Pick a Star Rod .mod file, an .o2r/.zip archive, or a folder."
         }
 
         val target = nextFreeFile(context, displayName)
@@ -170,6 +185,39 @@ object ModStore {
             target.delete()
             Log.e(TAG, "Import of $displayName failed", error)
             "Could not import $displayName: ${error.message ?: error}"
+        }
+    }
+
+    private fun importStarRodMod(context: Context, uri: Uri, displayName: String): String? {
+        val rom = GameAssets.romFile(context)
+        if (!rom.isFile) {
+            return "Import your vanilla Paper Mario (USA) ROM first before importing a .mod hack."
+        }
+        val tempMod = File(context.cacheDir, displayName)
+        val outName = displayName.dropLast(4) + ".o2r"
+        val outFile = File(GameAssets.modsDir(context).apply { mkdirs() }, outName)
+        return try {
+            context.contentResolver.openInputStream(uri).use { input ->
+                requireNotNull(input) { "Could not open $displayName." }
+                FileOutputStream(tempMod).use { output -> input.copyTo(output, COPY_BUFFER) }
+            }
+            val reply = nativeConvertStarRodMod(rom.absolutePath, tempMod.absolutePath, outFile.absolutePath)
+            tempMod.delete()
+            if (reply.startsWith("OK|")) {
+                val parts = reply.split("|", limit = 4)
+                if (parts.size == 4) {
+                    lastImportedCampaign = ImportedCampaign(parts[1], parts[2], parts[3])
+                }
+                null
+            } else {
+                outFile.delete()
+                reply.removePrefix("ERR|")
+            }
+        } catch (error: Exception) {
+            tempMod.delete()
+            outFile.delete()
+            Log.e(TAG, "Conversion of $displayName failed", error)
+            "Could not convert $displayName: ${error.message ?: error}"
         }
     }
 

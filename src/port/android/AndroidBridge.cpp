@@ -24,6 +24,7 @@
 #include <string>
 
 #include "extractor/GameExtractor.h"
+#include "port/mod/StarRodConverter.h"
 #include "ship/Context.h"
 #include "ship/window/Window.h"
 #include "ship/window/gui/Gui.h"
@@ -121,6 +122,24 @@ JNIEXPORT jstring JNICALL Java_dev_net64_paperboat_EngineSettings_readString(
     const auto fallback = ToStdString(env, jFallback);
     const char* value = CVarGetString(key.c_str(), fallback.c_str());
     return env->NewStringUTF(value != nullptr ? value : fallback.c_str());
+}
+
+JNIEXPORT jstring JNICALL Java_dev_net64_paperboat_ModStore_nativeConvertStarRodMod(
+    JNIEnv* env, jobject, jstring jRomPath, jstring jModPath, jstring jOutO2rPath) {
+    const auto romPath = ToStdString(env, jRomPath);
+    const auto modPath = ToStdString(env, jModPath);
+    const auto outO2rPath = ToStdString(env, jOutO2rPath);
+    const auto res = StarRodConverter::ConvertModFile(romPath, modPath, outO2rPath);
+    if (!res.ok) {
+        return env->NewStringUTF(("ERR|" + res.error).c_str());
+    }
+    const std::string summary =
+        std::to_string(res.actorOverrides) + " enemies, " +
+        std::to_string(res.itemOverrides) + " items, " +
+        std::to_string(res.moveOverrides) + " moves, " +
+        std::to_string(res.messagesAdded + res.messagesModified) + " messages";
+    const std::string payload = "OK|" + res.campaignId + "|" + res.campaignName + "|" + summary;
+    return env->NewStringUTF(payload.c_str());
 }
 
 JNIEXPORT void JNICALL Java_dev_net64_paperboat_EngineSettings_queueChanges(JNIEnv* env, jobject, jstring data) {

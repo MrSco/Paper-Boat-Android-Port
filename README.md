@@ -97,33 +97,33 @@ PaperBoat now includes a **Native Mod Platform** (`mod.json` v1, dynamic map/bat
   </tr>
 </table>
 
-### 3-Step Quick Start (PC → Android / Quest 3 / Desktop)
+### 1-Click Install on Android / Quest 3 (No PC Needed!)
 
-#### 1. Convert your Star Rod `.mod` into a PaperBoat `.o2r`
-Requires **Python 3.10+**, your own vanilla **Paper Mario (USA)** `.z64`/`.v64`/`.n64` ROM, and a Star Rod `.mod` file (e.g. `PMMQ_1.5.1.1.mod`):
+1. Download any Star Rod `.mod` file (e.g. `PMMQ_1.5.1.1.mod`) onto your phone, handheld, or Quest 3.
+2. Open PaperBoat → **Options → System → Mods → Import .o2r / .mod** and pick the `.mod` file.
+3. PaperBoat converts it **directly on-device in ~2 seconds** using your already-imported vanilla ROM, then pops up **"Play Now"** — tap it and you're straight into **Paper Mario: Master Quest** (with OpenXR VR, 60fps, and isolated saves)!
 
-```powershell
-$env:PYTHONPATH = "tools"
-python -m sr2paperboat convert `
-  --rom "path\to\Paper Mario (USA).z64" `
-  --mod "path\to\PMMQ_1.5.1.1.mod" `
-  --out "pmmq_1.5.1.1.o2r" `
-  --id "pmmq_1_5_1_1" `
-  --name "Paper Mario: Master Quest" `
-  --version "1.5.1.1" `
-  --lua-script "tools\sr2paperboat\logic_packs\pmmq_1_5_1_1\main.lua"
-```
+### Optional PC Converter (GUI or CLI)
 
-*(Optional: pass `--torch-exe path\to\torch.exe` to also convert all modified/added 3D `PM64:SHAPE` maps via Torch, or `--emit-torch-yaml out_dir` to generate a Torch YAML workspace.)*
-
-#### 2. Drop the `.o2r` into `mods/`
-- **Desktop:** Copy `pmmq_1.5.1.1.o2r` into PaperBoat's `mods/` folder.
-- **Android / Quest 3:** Open PaperBoat → **Options → System → Mods → Import mod** (or copy directly to `Android/data/dev.net64.paperboat.debug/files/mods/`).
-
-#### 3. Select Your Campaign & Play
-- **Desktop:** Open the Mod Menu → pick **Paper Mario: Master Quest** under **Campaign** → **Apply & Restart**.
-- **Android / Quest 3:** Open **Mods → Active Campaign → Choose** → select **Paper Mario: Master Quest** → **Restart game**.
-- Your vanilla saves stay untouched in `saves/` while each campaign gets its own isolated slot directory (`saves/<saveNamespace>/`) plus persistent `modVars`.
+If you also want to include all 3D `PM64:SHAPE` maps via Torch or convert on PC:
+- **Graphical App (no command line):**
+  ```powershell
+  $env:PYTHONPATH = "tools"
+  python -m sr2paperboat gui
+  ```
+- **Command Line:**
+  ```powershell
+  $env:PYTHONPATH = "tools"
+  python -m sr2paperboat convert `
+    --rom "path\to\Paper Mario (USA).z64" `
+    --mod "path\to\PMMQ_1.5.1.1.mod" `
+    --out "pmmq_1.5.1.1.o2r" `
+    --id "pmmq_1_5_1_1" `
+    --name "Paper Mario: Master Quest" `
+    --version "1.5.1.1" `
+    --lua-script "tools\sr2paperboat\logic_packs\pmmq_1_5_1_1\main.lua"
+  ```
+  *(Pass `--torch-exe path\to\torch.exe` to also convert all modified/added 3D `PM64:SHAPE` maps via Torch.)*
 
 ### What `sr2paperboat` Converts Automatically
 | Layer | Format Inside `.o2r` | Example (`PMMQ 1.5.1.1`) |
