@@ -27,6 +27,7 @@ def build_manifest(
     has_items: bool = False,
     has_moves: bool = False,
     has_actor_blueprints: bool = False,
+    script_entry: Optional[str] = None,
     patch_sha256: str = "",
 ) -> Dict[str, Any]:
     features: List[str] = []
@@ -37,6 +38,8 @@ def build_manifest(
     }
     if any(v is not None for v in tables.values()):
         features.append("tables")
+    if script_entry:
+        features.append("lua")
 
     return {
         "format": "paperboat-mod",
@@ -54,7 +57,7 @@ def build_manifest(
         },
         "tables": tables,
         "scripts": {
-            "entry": None,
+            "entry": script_entry,
         },
         "source": {
             "converter": "sr2paperboat",
@@ -73,6 +76,7 @@ def write_mod_o2r(
     moves_table: Optional[Dict[str, Any]] = None,
     actor_blueprints: Optional[Dict[str, Any]] = None,
     audit_report: Optional[Dict[str, Any]] = None,
+    extra_files: Optional[Dict[str, bytes]] = None,
 ) -> None:
     """Write a PaperBoat-compatible .o2r (ZIP) archive."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -89,3 +93,6 @@ def write_mod_o2r(
             )
         if audit_report is not None:
             zf.writestr("audit.json", json.dumps(audit_report, indent=2) + "\n")
+        if extra_files:
+            for inner_path, raw in extra_files.items():
+                zf.writestr(inner_path, raw)

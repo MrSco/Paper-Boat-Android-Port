@@ -295,7 +295,18 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(dr_libs)
 
-file(GLOB_RECURSE PORT_SOURCES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
+FetchContent_Declare(
+    lua54
+    URL https://www.lua.org/ftp/lua-5.4.7.tar.gz
+    URL_HASH SHA256=9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30
+)
+FetchContent_MakeAvailable(lua54)
+file(GLOB LUA54_SOURCES "${lua54_SOURCE_DIR}/src/*.c")
+list(FILTER LUA54_SOURCES EXCLUDE REGEX "/(lua|luac|onelua)\\.c$")
+add_library(lua54 STATIC ${LUA54_SOURCES})
+target_include_directories(lua54 PUBLIC "${lua54_SOURCE_DIR}/src")
+
+file(GLOB_RECURSE PORT_SOURCES CONFIGURE_DEPENDS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}
     src/port/*.cpp
     src/port/*.c
 )
@@ -479,7 +490,7 @@ add_custom_command(
 add_custom_target(GeneratePortO2R DEPENDS "${PAPERBOAT_PORT_O2R}")
 add_dependencies(${PROJECT_NAME} GeneratePortO2R)
 
-target_link_libraries(${PROJECT_NAME} PRIVATE libultraship torch yaml-cpp)
+target_link_libraries(${PROJECT_NAME} PRIVATE libultraship torch yaml-cpp lua54)
 
 if(ANDROID)
     # libzip comes from libultraship's android.cmake, so its headers are in the

@@ -42,6 +42,13 @@ def cmd_convert(args: argparse.Namespace) -> int:
     if args.actor_blueprints:
         actor_blueprints = json.loads(Path(args.actor_blueprints).read_text(encoding="utf-8"))
 
+    extra_files = {}
+    script_entry = None
+    if args.lua_script:
+        lua_path = Path(args.lua_script)
+        script_entry = "scripts/main.lua"
+        extra_files[script_entry] = lua_path.read_bytes()
+
     manifest = build_manifest(
         mod_id=args.id,
         name=args.name,
@@ -52,6 +59,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         has_items=item_count > 0,
         has_moves=move_count > 0,
         has_actor_blueprints=actor_blueprints is not None,
+        script_entry=script_entry,
         patch_sha256=patch_sha256,
     )
 
@@ -63,6 +71,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         moves_table=moves_payload if move_count > 0 else None,
         actor_blueprints=actor_blueprints,
         audit_report=report,
+        extra_files=extra_files or None,
     )
 
     print(f"Wrote PaperBoat mod archive: {out_path}")
@@ -102,6 +111,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--actor-blueprints",
         default=None,
         help="Optional path to a paperboat-actor-blueprints JSON preset to bundle.",
+    )
+    p_conv.add_argument(
+        "--lua-script",
+        default=None,
+        help="Optional path to a clean-room Lua 5.4 logic script to bundle as scripts/main.lua.",
     )
     p_conv.add_argument(
         "--skip-sha1",

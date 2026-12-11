@@ -1,5 +1,6 @@
 #include "ModManager.h"
 #include "DynamicRegistry.h"
+#include "LuaRuntime.h"
 #include "TableOverlays.h"
 
 #include "port/ui/cvar_prefixes.h"
@@ -31,6 +32,7 @@ static const std::unordered_set<std::string> sSupportedFeatures = {
     "tables",
     "evt",
     "maps",
+    "lua",
 };
 
 static std::vector<ModManifest> sCampaigns;
@@ -265,6 +267,7 @@ void Init() {
         SPDLOG_INFO("ModManager: Mounted campaign '{}' v{} (id={}, saves={})", campaign.name, campaign.version,
                     campaign.id, GetSaveDirectory());
         TableOverlays::ApplyFromActiveCampaign();
+        LuaRuntime::LoadFromActiveCampaign();
         DynamicRegistry::LoadFromActiveCampaign();
         return;
     }
