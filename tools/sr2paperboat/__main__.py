@@ -12,6 +12,7 @@ from typing import List, Optional
 from .actors import diff_actor_blueprints
 from .assets import extract_changed_mapfs_blobs
 from .audit import audit_pmsr_records, format_audit_summary
+from .maps import diff_added_maps
 from .mips_hooks import extract_mips_hooks, summarize_hooks_by_cluster
 from .o2r_resources import (
     extract_changed_background_o2r,
@@ -96,6 +97,10 @@ def cmd_convert(args: argparse.Namespace) -> int:
     spr_blobs, spr_added, spr_modified = extract_changed_npc_sprites_o2r(vanilla_rom, patched_rom)
     extra_files.update(spr_blobs)
 
+    maps_payload, added_map_count = diff_added_maps(vanilla_rom, patched_rom)
+    if added_map_count > 0:
+        extra_files["maps/registry.json"] = (json.dumps(maps_payload, indent=2) + "\n").encode("utf-8")
+
     mapfs_count = 0
     if args.extract_mapfs:
         mapfs_blobs = extract_changed_mapfs_blobs(vanilla_rom, patched_rom)
@@ -136,6 +141,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     print(f"  Backgrounds (.o2r):{len(bg_blobs)}")
     print(f"  Collisions (.o2r):{len(coll_blobs)}")
     print(f"  NPC Sprites(.o2r):{spr_added} added, {spr_modified} modified")
+    print(f"  Added Maps:       {added_map_count}")
     if mapfs_count:
         print(f"  Raw MapFS blobs:  {mapfs_count}")
     print(f"  Actor blueprints: {actor_count} enemies")
