@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <unordered_map>
 
 namespace LuaRuntime {
 
@@ -21,5 +23,11 @@ bool ExecuteString(const std::string& code, const std::string& chunkName, std::s
 
 bool IsActive();
 size_t CountRegisteredEvtApis();
+
+// Persistent per-save-slot integer variables stored in fileN.json under "modVars".
+void SetSaveVar(const std::string& key, int32_t value);
+int32_t GetSaveVar(const std::string& key, int32_t defaultValue);
+void ClearSaveVars();
+const std::unordered_map<std::string, int32_t>& GetAllSaveVars();
 
 } // namespace LuaRuntime

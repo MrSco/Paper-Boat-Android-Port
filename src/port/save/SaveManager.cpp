@@ -1,5 +1,6 @@
 #include "SaveManager.h"
 #include "SaveTypes.h"
+#include "port/mod/LuaRuntime.h"
 #include "port/mod/ModManager.h"
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
@@ -537,6 +538,14 @@ void SaveManager_Init() {
         if (!activeCampaignId.empty()) {
             jsonSaveFile["campaignId"] = activeCampaignId;
         }
+        const auto& modVars = LuaRuntime::GetAllSaveVars();
+        if (!modVars.empty()) {
+            ordered_json mv = ordered_json::object();
+            for (const auto& [k, v] : modVars) {
+                mv[k] = v;
+            }
+            jsonSaveFile["modVars"] = mv;
+        }
 
         if (!jsonSaveFile.empty()) {
             std::string fileName = fmt::format("file{}.json", saveData->saveSlot);
@@ -564,12 +573,20 @@ void SaveManager_Init() {
         std::string fileName = fmt::format("file{}.json", ev->saveSlot);
         std::string filePath = Ship::Context::GetPathRelativeToAppDirectory(ModManager::GetSaveDirectory() + fileName, "pm64");
 
+        LuaRuntime::ClearSaveVars();
         if (fs::exists(filePath)) {
             std::ifstream inputFile(filePath);
             json jsonSave;
             inputFile >> jsonSave;
 
             gCurrentSaveFile = *ConvertJSON_to_SaveData(jsonSave);
+            if (jsonSave.contains("modVars") && jsonSave["modVars"].is_object()) {
+                for (const auto& [k, v] : jsonSave["modVars"].items()) {
+                    if (v.is_number_integer()) {
+                        LuaRuntime::SetSaveVar(k, v.get<int32_t>());
+                    }
+                }
+            }
         } else {
             SaveData* newSaveData = new SaveData();
             gCurrentSaveFile = *newSaveData;

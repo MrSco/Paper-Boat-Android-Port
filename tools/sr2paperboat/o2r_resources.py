@@ -5,17 +5,28 @@ from __future__ import annotations
 import struct
 from typing import Dict, Tuple
 
-# libultraship Ship::ResourceType::Blob ("OBLB") and 64-byte OTR binary header.
+# libultraship Ship::ResourceType::Blob ("OBLB") & Fast::ResourceType::Texture ("OTEX")
 OTR_HEADER_SIZE = 64
 OTR_ENDIAN_LITTLE = 0
 OTR_RESOURCE_TYPE_BLOB = 0x4F424C42
+OTR_RESOURCE_TYPE_TEXTURE = 0x4F544558
+
+# Fast::TextureType enum values (from external/libultraship/include/fast/resource/type/Texture.h)
+TEX_TYPE_RGBA32 = 1
+TEX_TYPE_IA8 = 8
 
 # Canonical Paper Mario (USA 1.0) message block ROM offset.
 US_MSG_ROM_START = 0x01B83000
 
+# Sub-images inside MapFS "title_data" (matches assets/yaml/us/title_screen.yml)
+TITLE_DATA_IMAGES = [
+    ("title_logo", 0x2210, 89600, TEX_TYPE_RGBA32, 200, 112),
+    ("title_copyright", 0x0010, 4608, TEX_TYPE_IA8, 144, 32),
+    ("title_press_start", 0x1210, 4096, TEX_TYPE_IA8, 128, 32),
+]
 
-def pack_o2r_blob(payload: bytes) -> bytes:
-    """Wrap raw bytes in a libultraship ResourceFactoryBinaryBlobV0 (.o2r) binary container."""
+
+def _make_otr_header(resource_type: int, version: int = 0) -> bytes:
     header = bytearray(OTR_HEADER_SIZE)
     struct.pack_into(
         "<BBHIIQ",
@@ -24,11 +35,128 @@ def pack_o2r_blob(payload: bytes) -> bytes:
         OTR_ENDIAN_LITTLE,
         1,  # isCustom
         0,  # reserved
-        OTR_RESOURCE_TYPE_BLOB,
-        0,  # ResourceVersion V0
-        0xDEADBEEFDEADBEEF,  # asset ID
+        resource_type,
+        version,
+        0xDEADBEEFDEADBEEF,
     )
-    return bytes(header) + struct.pack("<I", len(payload)) + payload
+    return bytes(header)
+
+
+def pack_o2r_blob(payload: bytes) -> bytes:
+    """Wrap raw bytes in a libultraship ResourceFactoryBinaryBlobV0 (.o2r) binary container."""
+    return _make_otr_header(OTR_RESOURCE_TYPE_BLOB, 0) + struct.pack("<I", len(payload)) + payload
+
+
+def pack_o2r_texture(tex_type: int, width: int, height: int, pixels: bytes) -> bytes:
+    """Wrap raw pixels in a libultraship Fast::ResourceType::Texture V0 (.o2r) binary container."""
+    return (
+        _make_otr_header(OTR_RESOURCE_TYPE_TEXTURE, 0)
+        + struct.pack("<IIII", tex_type, width, height, len(pixels))
+        + pixels
+    )
+
+
+def _bswap16_in_place(buf: bytearray, offset: int, count: int) -> None:
+    end = offset + count * 2
+    if offset < 0 or end > len(buf):
+        return
+    for pos in range(offset, end, 2):
+        buf[pos], buf[pos + 1] = buf[pos + 1], buf[pos]
+
+
+def _bswap32_in_place(buf: bytearray, offset: int, count: int) -> None:
+    end = offset + count * 4
+    if offset < 0 or end > len(buf):
+        return
+    for pos in range(offset, end, 4):
+        buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3] = (
+            buf[pos + 3],
+            buf[pos + 2],
+            buf[pos + 1],
+            buf[pos],
+        )
+
+
+def _byteswap_hit_header(buf: bytearray, header_off: int) -> None:
+    total = len(buf)
+    if header_off == 0 or header_off + 0x18 > total:
+        return
+
+    # Read big-endian fields before swapping in place (exact port of Torch CollisionFactory.cpp).
+    num_coll, _p0, coll_off, num_verts, _p1, vert_off, bb_size, _p2, bb_off = struct.unpack_from(
+        ">HHIHHIHHI", buf, header_off
+    )
+    _bswap16_in_place(buf, header_off + 0x00, 1)
+    _bswap32_in_place(buf, header_off + 0x04, 1)
+    _bswap16_in_place(buf, header_off + 0x08, 1)
+    _bswap32_in_place(buf, header_off + 0x0C, 1)
+    _bswap16_in_place(buf, header_off + 0x10, 1)
+    _bswap32_in_place(buf, header_off + 0x14, 1)
+
+    if coll_off > 0 and coll_off + num_coll * 0x0C <= total:
+        for i in range(num_coll):
+            c_off = coll_off + i * 0x0C
+            num_tris, tris_off = struct.unpack_from(">HI", buf, c_off + 6)
+            _bswap16_in_place(buf, c_off, 4)
+            _bswap32_in_place(buf, c_off + 8, 1)
+            if num_tris > 0 and tris_off > 0 and tris_off + num_tris * 4 <= total:
+                _bswap32_in_place(buf, tris_off, num_tris)
+
+    if vert_off > 0 and vert_off + num_verts * 6 <= total:
+        _bswap16_in_place(buf, vert_off, num_verts * 3)
+
+    if bb_off > 0 and bb_size > 0 and bb_off + bb_size * 4 <= total:
+        _bswap32_in_place(buf, bb_off, bb_size)
+
+
+def byteswap_pm64_collision(raw_be: bytes) -> bytes:
+    """Convert decompressed big-endian N64 *_hit collision bytes to PaperBoat native little-endian."""
+    if len(raw_be) < 8:
+        return raw_be
+    buf = bytearray(raw_be)
+    coll_off, zone_off = struct.unpack_from(">II", buf, 0)
+    _bswap32_in_place(buf, 0, 2)
+    _byteswap_hit_header(buf, coll_off)
+    _byteswap_hit_header(buf, zone_off)
+    return bytes(buf)
+
+
+def extract_title_screen_o2r(vanilla_rom: bytes, patched_rom: bytes | bytearray) -> Dict[str, bytes]:
+    """Extract modified title_data sub-images into native PaperBoat title_screen/* .o2r resources."""
+    from .assets import parse_mapfs_table, read_mapfs_entry_bytes
+
+    v_tbl = parse_mapfs_table(vanilla_rom)
+    p_tbl = parse_mapfs_table(patched_rom)
+    if "title_data" not in p_tbl:
+        return {}
+    p_raw = read_mapfs_entry_bytes(patched_rom, p_tbl["title_data"], decompress=True)
+    v_raw = read_mapfs_entry_bytes(vanilla_rom, v_tbl["title_data"], decompress=True) if "title_data" in v_tbl else b""
+    if p_raw == v_raw:
+        return {}
+
+    out: Dict[str, bytes] = {}
+    for name, sub_off, size, tex_type, w, h in TITLE_DATA_IMAGES:
+        if sub_off + size > len(p_raw):
+            continue
+        pixels = p_raw[sub_off : sub_off + size]
+        out[f"title_screen/{name}"] = pack_o2r_blob(pixels)
+        out[f"title_screen/{name}_img"] = pack_o2r_texture(tex_type, w, h, pixels)
+    return out
+
+
+def extract_changed_collision_o2r(vanilla_rom: bytes, patched_rom: bytes | bytearray) -> Dict[str, bytes]:
+    """Convert every added/modified MapFS *_hit entry into native PaperBoat collisions/<name> .o2r blobs."""
+    from .assets import diff_mapfs_entries, parse_mapfs_table, read_mapfs_entry_bytes
+
+    p_tbl = parse_mapfs_table(patched_rom)
+    added, modified = diff_mapfs_entries(vanilla_rom, patched_rom)
+    out: Dict[str, bytes] = {}
+    for name in added + modified:
+        if not name.endswith("_hit"):
+            continue
+        raw_be = read_mapfs_entry_bytes(patched_rom, p_tbl[name], decompress=True)
+        out[f"collisions/{name}"] = pack_o2r_blob(byteswap_pm64_collision(raw_be))
+    return out
 
 
 def parse_message_table(

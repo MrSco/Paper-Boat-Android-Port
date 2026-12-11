@@ -12,7 +12,11 @@ from typing import List, Optional
 from .assets import extract_changed_mapfs_blobs
 from .audit import audit_pmsr_records, format_audit_summary
 from .mips_hooks import extract_mips_hooks, summarize_hooks_by_cluster
-from .o2r_resources import extract_changed_message_blobs
+from .o2r_resources import (
+    extract_changed_collision_o2r,
+    extract_changed_message_blobs,
+    extract_title_screen_o2r,
+)
 from .pack import build_manifest, write_mod_o2r
 from .pmsr import apply_pmsr_patches, load_vanilla_us_rom, parse_pmsr_mod
 from .tables import diff_item_table, diff_move_table
@@ -71,6 +75,12 @@ def cmd_convert(args: argparse.Namespace) -> int:
         msg_blobs, msg_added, msg_modified = extract_changed_message_blobs(vanilla_rom, patched_rom)
         extra_files.update(msg_blobs)
 
+    title_blobs = extract_title_screen_o2r(vanilla_rom, patched_rom)
+    extra_files.update(title_blobs)
+
+    coll_blobs = extract_changed_collision_o2r(vanilla_rom, patched_rom)
+    extra_files.update(coll_blobs)
+
     mapfs_count = 0
     if args.extract_mapfs:
         mapfs_blobs = extract_changed_mapfs_blobs(vanilla_rom, patched_rom)
@@ -107,6 +117,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
     print(f"  Item overrides:   {item_count}")
     print(f"  Move overrides:   {move_count}")
     print(f"  Messages (.o2r):  {msg_added} added, {msg_modified} modified")
+    print(f"  Title assets:     {len(title_blobs)}")
+    print(f"  Collisions (.o2r):{len(coll_blobs)}")
     if mapfs_count:
         print(f"  Raw MapFS blobs:  {mapfs_count}")
     print(f"  Actor blueprints: {'included' if actor_blueprints else 'none'}")

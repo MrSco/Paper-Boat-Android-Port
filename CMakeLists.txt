@@ -302,7 +302,10 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(lua54)
 file(GLOB LUA54_SOURCES "${lua54_SOURCE_DIR}/src/*.c")
-list(FILTER LUA54_SOURCES EXCLUDE REGEX "/(lua|luac|onelua)\\.c$")
+list(FILTER LUA54_SOURCES EXCLUDE REGEX "/(lua|luac|onelua|loslib|liolib|loadlib)\\.c$")
+# Compile Lua 5.4 as C++ so luaL_error uses C++ exceptions (never longjmp across C++ frames)
+# and exclude loslib/liolib/loadlib for strict sandboxing and iOS/mobile portability.
+set_source_files_properties(${LUA54_SOURCES} PROPERTIES LANGUAGE CXX)
 add_library(lua54 STATIC ${LUA54_SOURCES})
 target_include_directories(lua54 PUBLIC "${lua54_SOURCE_DIR}/src")
 

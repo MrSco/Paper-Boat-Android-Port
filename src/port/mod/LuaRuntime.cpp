@@ -6,11 +6,9 @@
 
 #include <spdlog/spdlog.h>
 
-extern "C" {
 #include <lauxlib.h>
 #include <lua.h>
 #include <lualib.h>
-}
 
 #include <algorithm>
 #include <array>
@@ -46,6 +44,7 @@ static std::mutex sMutex;
 static lua_State* sL = nullptr;
 static bool sHooksRegistered = false;
 static std::unordered_map<std::string, std::vector<int>> sEventCallbacks;
+static std::unordered_map<std::string, int32_t> sSaveVars;
 static std::array<EvtApiSlot, kMaxLuaEvtApis> sEvtSlots;
 static size_t sNextEvtSlot = 0;
 
@@ -262,6 +261,21 @@ static int Lua_PlayerHasBadge(lua_State* L) {
     return 1;
 }
 
+static int Lua_SaveGet(lua_State* L) {
+    const char* key = luaL_checkstring(L, 1);
+    int32_t def = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
+    auto it = sSaveVars.find(key);
+    lua_pushinteger(L, it != sSaveVars.end() ? it->second : def);
+    return 1;
+}
+
+static int Lua_SaveSet(lua_State* L) {
+    const char* key = luaL_checkstring(L, 1);
+    int32_t val = static_cast<int32_t>(luaL_checkinteger(L, 2));
+    sSaveVars[key] = val;
+    return 0;
+}
+
 static void OpenSandboxedLibraries(lua_State* L) {
     static const luaL_Reg kSafeLibs[] = {
         { LUA_GNAME, luaopen_base },
@@ -336,6 +350,12 @@ static void RegisterPaperboatApi(lua_State* L) {
     lua_pushcfunction(L, Lua_PlayerGetStarPieces); lua_setfield(L, -2, "get_star_pieces");
     lua_pushcfunction(L, Lua_PlayerHasBadge); lua_setfield(L, -2, "has_badge");
     lua_setfield(L, -2, "player");
+
+    // paperboat.save (persistent per-slot modVars stored in fileN.json)
+    lua_newtable(L);
+    lua_pushcfunction(L, Lua_SaveGet); lua_setfield(L, -2, "get");
+    lua_pushcfunction(L, Lua_SaveSet); lua_setfield(L, -2, "set");
+    lua_setfield(L, -2, "save");
 
     lua_setglobal(L, "paperboat");
 }
@@ -491,6 +511,26 @@ bool IsActive() {
 size_t CountRegisteredEvtApis() {
     std::lock_guard<std::mutex> lock(sMutex);
     return sNextEvtSlot;
+}
+
+void SetSaveVar(const std::string& key, int32_t value) {
+    std::lock_guard<std::mutex> lock(sMutex);
+    sSaveVars[key] = value;
+}
+
+int32_t GetSaveVar(const std::string& key, int32_t defaultValue) {
+    std::lock_guard<std::mutex> lock(sMutex);
+    auto it = sSaveVars.find(key);
+    return it != sSaveVars.end() ? it->second : defaultValue;
+}
+
+void ClearSaveVars() {
+    std::lock_guard<std::mutex> lock(sMutex);
+    sSaveVars.clear();
+}
+
+const std::unordered_map<std::string, int32_t>& GetAllSaveVars() {
+    return sSaveVars;
 }
 
 } // namespace LuaRuntime
