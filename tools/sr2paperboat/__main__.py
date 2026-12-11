@@ -12,6 +12,7 @@ from typing import List, Optional
 from .actors import diff_actor_blueprints
 from .assets import extract_changed_mapfs_blobs
 from .audit import audit_pmsr_records, format_audit_summary
+from .battles import diff_added_battles
 from .maps import diff_added_maps
 from .mips_hooks import extract_mips_hooks, summarize_hooks_by_cluster
 from .o2r_resources import (
@@ -24,6 +25,7 @@ from .o2r_resources import (
 from .pack import build_manifest, write_mod_o2r
 from .pmsr import apply_pmsr_patches, load_vanilla_us_rom, parse_pmsr_mod
 from .tables import diff_item_table, diff_move_table
+from .torch_yaml import generate_shape_torch_workspace, run_torch_shape_extract
 
 
 def cmd_audit(args: argparse.Namespace) -> int:
@@ -101,6 +103,19 @@ def cmd_convert(args: argparse.Namespace) -> int:
     if added_map_count > 0:
         extra_files["maps/registry.json"] = (json.dumps(maps_payload, indent=2) + "\n").encode("utf-8")
 
+    battles_payload, added_battle_count = diff_added_battles(vanilla_rom, patched_rom)
+    if added_battle_count > 0:
+        extra_files["battles/registry.json"] = (json.dumps(battles_payload, indent=2) + "\n").encode("utf-8")
+
+    torch_shape_files = 0
+    if args.torch_exe:
+        shape_blobs = run_torch_shape_extract(vanilla_rom, patched_rom, Path(args.torch_exe))
+        torch_shape_files = len(shape_blobs)
+        extra_files.update(shape_blobs)
+    elif args.emit_torch_yaml:
+        _, shape_names = generate_shape_torch_workspace(vanilla_rom, patched_rom, Path(args.emit_torch_yaml))
+        print(f"  Emitted Torch YAML workspace ({len(shape_names)} shapes) -> {args.emit_torch_yaml}")
+
     mapfs_count = 0
     if args.extract_mapfs:
         mapfs_blobs = extract_changed_mapfs_blobs(vanilla_rom, patched_rom)
@@ -142,6 +157,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
     print(f"  Collisions (.o2r):{len(coll_blobs)}")
     print(f"  NPC Sprites(.o2r):{spr_added} added, {spr_modified} modified")
     print(f"  Added Maps:       {added_map_count}")
+    print(f"  Added Battles:    {added_battle_count}")
+    if torch_shape_files:
+        print(f"  Shapes (Torch):   {torch_shape_files} files")
     if mapfs_count:
         print(f"  Raw MapFS blobs:  {mapfs_count}")
     print(f"  Actor blueprints: {actor_count} enemies")
@@ -193,6 +211,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--extract-mapfs",
         action="store_true",
         help="Extract added and modified raw MapFS asset blobs into mapfs/*.bin.",
+    )
+    p_conv.add_argument(
+        "--torch-exe",
+        default=None,
+        help="Optional path to standalone Torch executable to convert all changed PM64:SHAPE maps natively.",
+    )
+    p_conv.add_argument(
+        "--emit-torch-yaml",
+        default=None,
+        help="Optional directory to emit config.yml + yaml/shapes.yml for running Torch manually.",
     )
     p_conv.add_argument(
         "--skip-sha1",
