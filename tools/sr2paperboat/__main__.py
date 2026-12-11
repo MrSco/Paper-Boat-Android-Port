@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
+from .actors import diff_actor_blueprints
 from .assets import extract_changed_mapfs_blobs
 from .audit import audit_pmsr_records, format_audit_summary
 from .mips_hooks import extract_mips_hooks, summarize_hooks_by_cluster
@@ -59,8 +60,14 @@ def cmd_convert(args: argparse.Namespace) -> int:
     )
 
     actor_blueprints = None
+    actor_count = 0
     if args.actor_blueprints:
         actor_blueprints = json.loads(Path(args.actor_blueprints).read_text(encoding="utf-8"))
+        actor_count = len(actor_blueprints.get("actors", []))
+    else:
+        bp_payload, actor_count = diff_actor_blueprints(vanilla_rom, patched_rom)
+        if actor_count > 0:
+            actor_blueprints = bp_payload
 
     extra_files = {}
     script_entry = None
@@ -121,7 +128,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     print(f"  Collisions (.o2r):{len(coll_blobs)}")
     if mapfs_count:
         print(f"  Raw MapFS blobs:  {mapfs_count}")
-    print(f"  Actor blueprints: {'included' if actor_blueprints else 'none'}")
+    print(f"  Actor blueprints: {actor_count} enemies")
     print(
         f"  MIPS hooks:       {report['mipsHooks']['allCodeUniqueTargets']} unique targets (Phase 3 Lua)"
     )
