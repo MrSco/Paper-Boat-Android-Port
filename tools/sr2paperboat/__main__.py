@@ -14,6 +14,7 @@ from .assets import extract_changed_mapfs_blobs
 from .audit import audit_pmsr_records, format_audit_summary
 from .mips_hooks import extract_mips_hooks, summarize_hooks_by_cluster
 from .o2r_resources import (
+    extract_changed_background_o2r,
     extract_changed_collision_o2r,
     extract_changed_message_blobs,
     extract_title_screen_o2r,
@@ -88,6 +89,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
     coll_blobs = extract_changed_collision_o2r(vanilla_rom, patched_rom)
     extra_files.update(coll_blobs)
 
+    bg_blobs = extract_changed_background_o2r(vanilla_rom, patched_rom)
+    extra_files.update(bg_blobs)
+
     mapfs_count = 0
     if args.extract_mapfs:
         mapfs_blobs = extract_changed_mapfs_blobs(vanilla_rom, patched_rom)
@@ -125,6 +129,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     print(f"  Move overrides:   {move_count}")
     print(f"  Messages (.o2r):  {msg_added} added, {msg_modified} modified")
     print(f"  Title assets:     {len(title_blobs)}")
+    print(f"  Backgrounds (.o2r):{len(bg_blobs)}")
     print(f"  Collisions (.o2r):{len(coll_blobs)}")
     if mapfs_count:
         print(f"  Raw MapFS blobs:  {mapfs_count}")

@@ -13,7 +13,10 @@ OTR_RESOURCE_TYPE_TEXTURE = 0x4F544558
 
 # Fast::TextureType enum values (from external/libultraship/include/fast/resource/type/Texture.h)
 TEX_TYPE_RGBA32 = 1
+TEX_TYPE_RGBA16 = 2
+TEX_TYPE_CI8 = 4
 TEX_TYPE_IA8 = 8
+BG_VRAM_BASE = 0x80200000
 
 # Canonical Paper Mario (USA 1.0) message block ROM offset.
 US_MSG_ROM_START = 0x01B83000
@@ -156,6 +159,60 @@ def extract_changed_collision_o2r(vanilla_rom: bytes, patched_rom: bytes | bytea
             continue
         raw_be = read_mapfs_entry_bytes(patched_rom, p_tbl[name], decompress=True)
         out[f"collisions/{name}"] = pack_o2r_blob(byteswap_pm64_collision(raw_be))
+    return out
+
+
+def convert_pm64_background_o2r(name: str, bg_data: bytes) -> Dict[str, bytes]:
+    """Convert decompressed N64 *_bg bytes into PaperBoat backgrounds/<name> + _palN OTEX resources."""
+    if len(bg_data) < 0x10:
+        return {}
+    raster_addr, pal0_addr, _sx, _sy, width, height = struct.unpack_from(">IIHHHH", bg_data, 0)
+    raster_off = raster_addr - BG_VRAM_BASE
+    pal0_off = pal0_addr - BG_VRAM_BASE
+    raster_size = width * height
+    if raster_off < 0 or raster_off + raster_size > len(bg_data):
+        return {}
+    if pal0_off < 0 or pal0_off + 512 > len(bg_data):
+        return {}
+
+    out: Dict[str, bytes] = {
+        f"backgrounds/{name}": pack_o2r_texture(
+            TEX_TYPE_CI8, width, height, bg_data[raster_off : raster_off + raster_size]
+        )
+    }
+
+    palettes = [bg_data[pal0_off : pal0_off + 512]]
+    hdr_off = 0x10
+    while hdr_off + 0x10 <= raster_off:
+        next_raster, next_pal = struct.unpack_from(">II", bg_data, hdr_off)
+        if (next_raster & 0xFFF00000) != BG_VRAM_BASE or (next_pal & 0xFFF00000) != BG_VRAM_BASE:
+            break
+        next_pal_off = next_pal - BG_VRAM_BASE
+        if next_raster - BG_VRAM_BASE != raster_off or next_pal_off == pal0_off:
+            break
+        if next_pal_off + 512 > len(bg_data):
+            break
+        palettes.append(bg_data[next_pal_off : next_pal_off + 512])
+        hdr_off += 0x10
+
+    for i, pal in enumerate(palettes):
+        out[f"backgrounds/{name}_pal{i}"] = pack_o2r_texture(TEX_TYPE_RGBA16, 256, 1, pal)
+
+    return out
+
+
+def extract_changed_background_o2r(vanilla_rom: bytes, patched_rom: bytes | bytearray) -> Dict[str, bytes]:
+    """Convert every added/modified MapFS *_bg entry into native PaperBoat backgrounds/* OTEX assets."""
+    from .assets import diff_mapfs_entries, parse_mapfs_table, read_mapfs_entry_bytes
+
+    p_tbl = parse_mapfs_table(patched_rom)
+    added, modified = diff_mapfs_entries(vanilla_rom, patched_rom)
+    out: Dict[str, bytes] = {}
+    for name in added + modified:
+        if not name.endswith("_bg"):
+            continue
+        raw = read_mapfs_entry_bytes(patched_rom, p_tbl[name], decompress=True)
+        out.update(convert_pm64_background_o2r(name, raw))
     return out
 
 
