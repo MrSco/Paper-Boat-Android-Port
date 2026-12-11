@@ -1,0 +1,123 @@
+"""CLI entrypoint for sr2paperboat."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+from .audit import audit_pmsr_records, format_audit_summary
+from .pack import build_manifest, write_mod_o2r
+from .pmsr import apply_pmsr_patches, load_vanilla_us_rom, parse_pmsr_mod
+from .tables import diff_item_table, diff_move_table
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    mod_bytes = Path(args.mod).read_bytes()
+    records = parse_pmsr_mod(mod_bytes)
+    report = audit_pmsr_records(records)
+    print(format_audit_summary(report))
+    if args.json:
+        Path(args.json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"\nWrote JSON audit to {args.json}")
+    return 0
+
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    vanilla_rom = load_vanilla_us_rom(Path(args.rom), verify_sha1=not args.skip_sha1)
+    mod_bytes = Path(args.mod).read_bytes()
+    patch_sha256 = hashlib.sha256(mod_bytes).hexdigest()
+
+    records = parse_pmsr_mod(mod_bytes)
+    report = audit_pmsr_records(records)
+    patched_rom = apply_pmsr_patches(vanilla_rom, records)
+
+    items_payload, item_count = diff_item_table(vanilla_rom, patched_rom)
+    moves_payload, move_count = diff_move_table(vanilla_rom, patched_rom)
+
+    actor_blueprints = None
+    if args.actor_blueprints:
+        actor_blueprints = json.loads(Path(args.actor_blueprints).read_text(encoding="utf-8"))
+
+    manifest = build_manifest(
+        mod_id=args.id,
+        name=args.name,
+        version=args.version,
+        author=args.author,
+        mod_type=args.type,
+        save_namespace=args.save_namespace,
+        has_items=item_count > 0,
+        has_moves=move_count > 0,
+        has_actor_blueprints=actor_blueprints is not None,
+        patch_sha256=patch_sha256,
+    )
+
+    out_path = Path(args.out)
+    write_mod_o2r(
+        out_path,
+        manifest,
+        items_table=items_payload if item_count > 0 else None,
+        moves_table=moves_payload if move_count > 0 else None,
+        actor_blueprints=actor_blueprints,
+        audit_report=report,
+    )
+
+    print(f"Wrote PaperBoat mod archive: {out_path}")
+    print(f"  Campaign ID:      {manifest['id']} (saves/{manifest['saveNamespace']}/)")
+    print(f"  Item overrides:   {item_count}")
+    print(f"  Move overrides:   {move_count}")
+    print(f"  Actor blueprints: {'included' if actor_blueprints else 'none'}")
+    print(
+        f"  MIPS hooks:       {report['mipsHooks']['allCodeUniqueTargets']} unique targets (Phase 3 Lua)"
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sr2paperboat",
+        description="Convert Star Rod (.mod) patches to PaperBoat native mod (.o2r) packages.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_audit = sub.add_parser("audit", help="Inspect a Star Rod .mod file without a ROM.")
+    p_audit.add_argument("--mod", required=True, help="Path to Star Rod .mod file.")
+    p_audit.add_argument("--json", help="Optional path to write structured JSON report.")
+    p_audit.set_defaults(func=cmd_audit)
+
+    p_conv = sub.add_parser("convert", help="Convert a Star Rod .mod + vanilla US ROM into an .o2r.")
+    p_conv.add_argument("--rom", required=True, help="Path to vanilla Paper Mario (USA) .z64/.v64/.n64 ROM.")
+    p_conv.add_argument("--mod", required=True, help="Path to Star Rod .mod file.")
+    p_conv.add_argument("--out", required=True, help="Output .o2r path.")
+    p_conv.add_argument("--id", required=True, help="Unique mod id (e.g. pmmq_1_5_1_1).")
+    p_conv.add_argument("--name", required=True, help="Display name (e.g. 'Paper Mario: Master Quest').")
+    p_conv.add_argument("--version", default="1.0.0", help="Mod version string.")
+    p_conv.add_argument("--author", default="", help="Mod author(s).")
+    p_conv.add_argument("--type", choices=["campaign", "addon"], default="campaign")
+    p_conv.add_argument("--save-namespace", default=None, help="Override save folder name under saves/.")
+    p_conv.add_argument(
+        "--actor-blueprints",
+        default=None,
+        help="Optional path to a paperboat-actor-blueprints JSON preset to bundle.",
+    )
+    p_conv.add_argument(
+        "--skip-sha1",
+        action="store_true",
+        help="Skip vanilla US 1.0 SHA-1 verification (for testing).",
+    )
+    p_conv.set_defaults(func=cmd_convert)
+
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

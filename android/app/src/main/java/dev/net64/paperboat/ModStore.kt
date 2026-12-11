@@ -8,7 +8,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import org.json.JSONObject
 
 /**
  * The mods folder, as the engine sees it. It loads everything in `mods/` sorted
@@ -36,6 +38,58 @@ object ModStore {
                 name.endsWith(".zip", ignoreCase = true) -> "zip"
                 else -> "o2r"
             }
+    }
+
+    data class Campaign(
+        val id: String,
+        val name: String,
+        val version: String,
+        val saveNamespace: String,
+        val file: File
+    )
+
+    /** Reads campaign mod.json manifests from mods/. */
+    fun listCampaigns(context: Context): List<Campaign> {
+        val dir = GameAssets.modsDir(context)
+        dir.mkdirs()
+        val result = mutableListOf<Campaign>()
+        for (file in (dir.listFiles() ?: emptyArray())) {
+            if (file.name.endsWith(DISABLED_SUFFIX, ignoreCase = true)) continue
+            val text = readManifestText(file) ?: continue
+            try {
+                val obj = JSONObject(text)
+                if (obj.optString("format") != "paperboat-mod") continue
+                if (obj.optInt("schemaVersion", 0) != 1) continue
+                if (obj.optString("type", "addon") != "campaign") continue
+                val id = obj.optString("id", "")
+                if (id.isEmpty()) continue
+                val name = obj.optString("name", id)
+                val version = obj.optString("version", "0.0.0")
+                val ns = obj.optString("saveNamespace", id)
+                result += Campaign(id, name, version, ns, file)
+            } catch (_: Exception) {
+                // Ignore malformed manifests
+            }
+        }
+        return result.sortedBy { it.name.lowercase() }
+    }
+
+    private fun readManifestText(file: File): String? {
+        if (file.isDirectory) {
+            val manifest = File(file, "mod.json")
+            return if (manifest.isFile) manifest.readText() else null
+        }
+        if (!file.isFile || (!file.name.endsWith(".o2r", true) && !file.name.endsWith(".zip", true))) {
+            return null
+        }
+        return try {
+            ZipFile(file).use { zf ->
+                val entry = zf.getEntry("mod.json") ?: return null
+                zf.getInputStream(entry).bufferedReader().use { it.readText() }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** Mods in load order: the last entry wins where two mods touch the same file. */

@@ -1,5 +1,6 @@
 #include "SaveManager.h"
 #include "SaveTypes.h"
+#include "port/mod/ModManager.h"
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 #include <libultraship/bridge/consolevariablebridge.h>
@@ -470,8 +471,12 @@ ordered_json ConvertSaveData_to_JSON(SaveData* saveData) {
     return jsonSave;
 }
 
+static std::string ActiveSaveDir() {
+    return Ship::Context::GetPathRelativeToAppDirectory(ModManager::GetSaveDirectory(), "pm64");
+}
+
 static std::string GlobalsPath() {
-    return Ship::Context::GetPathRelativeToAppDirectory("saves/globals.json", "pm64");
+    return Ship::Context::GetPathRelativeToAppDirectory(ModManager::GetSaveDirectory() + "globals.json", "pm64");
 }
 
 static void StampGlobals(SaveGlobals* globals) {
@@ -487,7 +492,7 @@ static void WriteGlobals(const SaveGlobals* globals) {
     j["useMonoSound"] = globals->useMonoSound;
     j["lastFileSelected"] = globals->lastFileSelected;
 
-    std::string dir = Ship::Context::GetPathRelativeToAppDirectory("saves/", "pm64");
+    std::string dir = ActiveSaveDir();
     if (!fs::exists(dir)) {
         fs::create_directories(dir);
     }
@@ -527,11 +532,16 @@ void SaveManager_Init() {
         event->Cancelled = true;
 
         SaveData* saveData = (SaveData*) ev->saveData;
+        const std::string activeCampaignId = ModManager::GetActiveCampaignId();
+        if (!activeCampaignId.empty()) {
+            strncpy(saveData->modName, activeCampaignId.c_str(), sizeof(saveData->modName) - 1);
+            saveData->modName[sizeof(saveData->modName) - 1] = '\0';
+        }
         ordered_json jsonSaveFile = ConvertSaveData_to_JSON(saveData);
 
         if (!jsonSaveFile.empty()) {
             std::string fileName = fmt::format("file{}.json", saveData->saveSlot);
-            std::string filePath = Ship::Context::GetPathRelativeToAppDirectory("saves/", "pm64");
+            std::string filePath = ActiveSaveDir();
 
             if (!fs::exists(filePath)) {
                 fs::create_directories(filePath);
@@ -553,7 +563,7 @@ void SaveManager_Init() {
         event->Cancelled = true;
 
         std::string fileName = fmt::format("file{}.json", ev->saveSlot);
-        std::string filePath = Ship::Context::GetPathRelativeToAppDirectory("saves/" + fileName, "pm64");
+        std::string filePath = Ship::Context::GetPathRelativeToAppDirectory(ModManager::GetSaveDirectory() + fileName, "pm64");
 
         if (fs::exists(filePath)) {
             std::ifstream inputFile(filePath);
@@ -573,7 +583,7 @@ void SaveManager_Init() {
         event->Cancelled = true;
 
         std::string fileName = fmt::format("file{}.json", ev->saveSlot);
-        std::string filePath = Ship::Context::GetPathRelativeToAppDirectory("saves/" + fileName, "pm64");
+        std::string filePath = Ship::Context::GetPathRelativeToAppDirectory(ModManager::GetSaveDirectory() + fileName, "pm64");
 
         if (fs::exists(filePath)) {
             fs::remove(filePath);

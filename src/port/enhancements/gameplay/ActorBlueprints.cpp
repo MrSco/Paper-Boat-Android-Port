@@ -660,6 +660,25 @@ bool LoadBaseLayer(const std::filesystem::path& path, std::string* error) {
     return true;
 }
 
+bool LoadBaseLayerFromJson(const std::string& jsonText, std::string* error) {
+    ordered_json root;
+    try {
+        root = ordered_json::parse(jsonText);
+    } catch (const std::exception& ex) {
+        if (error) {
+            *error = std::string("Invalid JSON: ") + ex.what();
+        }
+        return false;
+    }
+    std::map<int32_t, Override> loaded;
+    if (!DeserializeOverrides(root, &loaded, error)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(sMutex);
+    sBaseOverrides = std::move(loaded);
+    return true;
+}
+
 void ClearBaseLayer() {
     std::lock_guard<std::mutex> lock(sMutex);
     sBaseOverrides.clear();

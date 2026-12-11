@@ -32,8 +32,10 @@ class ModsActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    private lateinit var campaignValue: TextView
     private lateinit var listContainer: LinearLayout
     private lateinit var emptyLabel: TextView
+    private var campaigns: List<ModStore.Campaign> = emptyList()
     private var mods: MutableList<ModStore.Mod> = mutableListOf()
     private var dirty = false
 
@@ -93,6 +95,34 @@ class ModsActivity : ComponentActivity() {
             setPadding(0, dp(4), 0, dp(8))
         })
 
+        val campaignBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setBackgroundColor(ROW_EVEN)
+        }
+        val campaignInfo = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        campaignInfo.addView(TextView(this).apply {
+            text = "Active Campaign"
+            setTextColor(SUBTLE)
+            textSize = 11f
+        })
+        campaignValue = TextView(this).apply {
+            text = "Vanilla Paper Mario 64"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        campaignInfo.addView(campaignValue)
+        campaignBar.addView(campaignInfo, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        campaignBar.addView(button("Choose") { pickCampaign() })
+        root.addView(
+            campaignBar,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            }
+        )
+
         emptyLabel = TextView(this).apply {
             text = "No mods yet.\n\nImport an .o2r or .zip, or a mod folder — or copy files straight into\n" +
                 "${GameAssets.modsDir(this@ModsActivity)}"
@@ -125,11 +155,38 @@ class ModsActivity : ComponentActivity() {
     }
 
     private fun refresh() {
+        campaigns = ModStore.listCampaigns(this)
+        val activeId = EngineSettings.stringValue(this, "gSettings.ActiveCampaign", "")
+        val active = campaigns.firstOrNull { it.id == activeId }
+        campaignValue.text = if (active != null) {
+            "${active.name} v${active.version} (saves/${active.saveNamespace}/)"
+        } else {
+            "Vanilla Paper Mario 64"
+        }
+
         mods = ModStore.list(this).toMutableList()
         listContainer.removeAllViews()
         emptyLabel.visibility = if (mods.isEmpty()) View.VISIBLE else View.GONE
 
         mods.forEachIndexed { index, mod -> listContainer.addView(row(mod, index)) }
+    }
+
+    private fun pickCampaign() {
+        val labels = arrayOf("Vanilla Paper Mario 64") + campaigns.map { "${it.name} v${it.version}" }.toTypedArray()
+        val ids = arrayOf("") + campaigns.map { it.id }.toTypedArray()
+        val currentId = EngineSettings.stringValue(this, "gSettings.ActiveCampaign", "")
+        val checked = ids.indexOf(currentId).coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle("Active Campaign")
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                EngineSettings.changeString(this, "gSettings.ActiveCampaign", ids[which])
+                dirty = true
+                dialog.dismiss()
+                refresh()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun row(mod: ModStore.Mod, index: Int): View {

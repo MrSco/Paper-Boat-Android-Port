@@ -23,10 +23,12 @@
 #include "MenuTypes.h"
 #include "UIWidgets.hpp"
 #include "port/Engine.h"
+#include "port/mod/ModManager.h"
 
 static std::vector<std::string> enabledModFiles;
 static std::vector<std::string> disabledModFiles;
 static std::map<std::string, std::filesystem::path> filePaths;
+static std::string pendingCampaignId;
 
 static int dragSourceIndex = -1;
 static int dragTargetIndex = -1;
@@ -36,6 +38,7 @@ static WidgetInfo autoMipmapsWidget;
 
 #define CVAR_ENABLED_MODS_NAME  CVAR_SETTING("EnabledMods")
 #define CVAR_DISABLED_MODS_NAME CVAR_SETTING("DisabledMods")
+#define CVAR_ACTIVE_CAMPAIGN    CVAR_SETTING("ActiveCampaign")
 #define SEPARATOR               "|"
 
 static std::string JoinModList(const std::vector<std::string>& list) {
@@ -52,6 +55,7 @@ static std::string JoinModList(const std::vector<std::string>& list) {
 static void SaveModLists() {
     CVarSetString(CVAR_ENABLED_MODS_NAME, JoinModList(enabledModFiles).c_str());
     CVarSetString(CVAR_DISABLED_MODS_NAME, JoinModList(disabledModFiles).c_str());
+    CVarSetString(CVAR_ACTIVE_CAMPAIGN, pendingCampaignId.c_str());
     Ship::Context::GetRawInstance()->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
 }
 
@@ -114,8 +118,12 @@ void UpdateModFiles(bool init, bool reset) {
     if (init || reset) {
         enabledModFiles = SplitModCVar(CVAR_ENABLED_MODS_NAME);
         disabledModFiles = SplitModCVar(CVAR_DISABLED_MODS_NAME);
+        pendingCampaignId = CVarGetString(CVAR_ACTIVE_CAMPAIGN, "");
     } else {
         disabledModFiles.clear();
+    }
+    if (!init) {
+        ModManager::Rescan();
     }
     filePaths.clear();
 
@@ -133,6 +141,9 @@ void UpdateModFiles(bool init, bool reset) {
             continue;
         }
         std::string name = entry.path().filename().generic_string();
+        if (ModManager::IsCampaignArchive(name)) {
+            continue;
+        }
         filePaths.emplace(name, entry.path());
         discovered.push_back(name);
     }
@@ -341,6 +352,52 @@ static void DrawModManager() {
         }
     }
     ImGui::BeginDisabled(!editing);
+    {
+        const auto& campaigns = ModManager::GetCampaigns();
+        std::string previewLabel = "Vanilla Paper Mario 64";
+        for (const auto& c : campaigns) {
+            if (c.id == pendingCampaignId) {
+                previewLabel = c.name + " v" + c.version;
+                break;
+            }
+        }
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("Campaign:");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(320.0f);
+        if (ImGui::BeginCombo("##ActiveCampaign", previewLabel.c_str())) {
+            const bool isVanilla = pendingCampaignId.empty();
+            if (ImGui::Selectable("Vanilla Paper Mario 64", isVanilla)) {
+                pendingCampaignId.clear();
+            }
+            if (isVanilla) {
+                ImGui::SetItemDefaultFocus();
+            }
+            for (const auto& c : campaigns) {
+                const bool selected = (c.id == pendingCampaignId);
+                std::string label = c.name + " v" + c.version;
+                if (!c.compatible) {
+                    label += " [Incompatible]";
+                }
+                ImGui::BeginDisabled(!c.compatible);
+                if (ImGui::Selectable(label.c_str(), selected)) {
+                    pendingCampaignId = c.id;
+                }
+                if (selected) {
+                    ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndDisabled();
+                if (!c.compatible && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                    ImGui::SetTooltip("%s", c.incompatibilityReason.c_str());
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (const auto* active = ModManager::GetActiveCampaign()) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(Saves: saves/%s/)", active->saveNamespace.c_str());
+        }
+    }
     if (ImGui::BeginTable("tableMods", 2, ImGuiTableFlags_BordersH | ImGuiTableFlags_BordersV)) {
         ImGui::TableSetupColumn("Enabled Mods", ImGuiTableColumnFlags_WidthStretch, 200.0f);
         ImGui::TableSetupColumn("Disabled Mods", ImGuiTableColumnFlags_WidthStretch, 200.0f);
